@@ -1,6 +1,6 @@
 # UI tree (UI and UX rounds)
 
-This protocol governs evidence, acceptance criteria, and the decision console for everything the user sees and touches. UI and UX do not build a third tree: both follow the design tree's decision process (references/design-tree.md), routed here by SKILL.md. The protocol is host-, platform-, and domain-agnostic; between hosts only the design-token list and the supported width/language lists change.
+This protocol governs evidence, acceptance criteria, and the decision console for everything the user sees and touches. It aligns UI/UX requirements with the user and runs the best-practice checklist before each next version is built; it never replaces a UI/UX design skill, and design craft stays with that skill. UI and UX do not build a third tree: both follow the design tree's decision process (references/design-tree.md), routed here by SKILL.md. The protocol is host-, platform-, and domain-agnostic; between hosts only the design-token list and the supported width/language lists change.
 
 ## Round preamble
 
@@ -12,11 +12,13 @@ UI and UX rounds walk the design tree's process (references/design-tree.md), not
 |---|---|---|---|---|
 | S1 Whole page | Design principles, the layout as a region wireframe (which region holds what) plus region positions and size classes, each region's semantic assumptions (the logic model its skeleton presupposes — how selections combine and when they apply), overall colour system, global interaction conventions | Confirmed reference baseline | Principle items, region wireframe (labelled boxes) with its region table, colour table, semantic assumptions, global interaction items | The user confirms every item, and every semantic assumption is confirmed or answered in a logic sub-round |
 | S2 Block | What each block is for and what it contains (no element detail, no interaction) | S1 output | One content entry per block | Every block is confirmed |
-| S3 Element | Each element's component, text, icon, and element-level interaction (the element's own immediate behaviour; cross-element scenario flows go to S4) | The S2 entry of its block | Element list with interaction items | Every element of every block is confirmed |
+| S3 Element | Each element's component, text, icon, and element-level interaction (the element's own immediate behaviour; cross-element scenario flows go to S4); every element is drawn production 1:1 by default, with nothing in it that does not ship (Production mirror) | The S2 entry of its block | Element list with interaction items | Every element of every block is confirmed |
 | S4 Interaction | A combed scenario inventory first: every scenario the interface serves — who, with what goal, in which context; convenience first, each scenario must help the user close its loop — with happy paths and edges (empty, overlong, duplicate, failure) named before any option is authored. Then each scenario's interaction contract: how the interface feeds back at every step — trigger, immediate feedback, state change, recovery and end states; keyboard parity, reduced-motion parity. Each scenario also walks the state machine: every non-ideal state carries a display contract (state display contracts under Round rules). The inventory also combs the agent layer: every scenario where the agent initiates or participates — surface problems, assist the fix, deepen the analysis, remind proactively, self-learn from corrections — is a scenario of its own (agent participation contracts under Round rules). Crosses elements: a flow spanning several confirmed elements belongs here, not in S3 | The S3 element list | One combed scenario list, each scenario with its contract (trigger → feedback → state change → recovery), its state contracts, its agent-participation contract where applicable, and parity items | Every scenario in scope is confirmed |
 | S5 Visual sweep | The composed page audited against the four visual principles: contrast, repetition, alignment, proximity. The host project's own UI/UX standard — its style guide, design tokens, component and feedback conventions — is a hard acceptance baseline when it exists: the artifact conforms to it, verified on the deployed environment; with no project standard, the confirmed reference baseline governs. The standard is referenced, never copied in | The S1-S4 outputs | A four-principles audit round; each finding paired and decided | Every finding is resolved |
 
 Every stage S1-S5 runs as full design-tree rounds: the walk through references/design-tree.md never pauses between stages. Each stage re-applies the round mechanics at its own scope — frontier discipline, the four round header lines, criteria pairing at confirmation, and its own closing sweep. The stage changes the scope, never the process.
+
+## Round rules
 
 ### Two entries (greenfield and refinement)
 
@@ -31,23 +33,26 @@ The stages are lenses; what already exists decides which lenses a session walks.
 
 
 1. **Greenfield entry** — no confirmed artifact exists. The session walks all five stages in order, and a later stage is not drawn until the earlier one is confirmed.
-2. **Refinement entry** — a confirmed artifact already exists (a shipped interface, or a prototype whose walk closed). Its current state is the baseline: every stage the baseline already settles counts as confirmed. The session opens with a **scope round** that names the surface the change touches, then works the change at its own lens — a layout change works the affected region with the S1/S2 lens; an element change works the S3 lens; an interaction change works the S4 lens (trigger → feedback → state change → recovery, the state display contracts, keyboard and reduced-motion parity, the agent layer where it participates); a visual polish sweeps the touched surface with the S5 lens. Surfaces the change does not touch stay confirmed; the refinement itself never re-opens them. The annotation view behaves identically in both entries: opening it carries the AI evidence boxes and the same toolbar, and every annotation action works the same way.
+2. **Refinement entry** — a confirmed artifact already exists (a shipped interface, or a prototype whose walk closed). Its current state is the baseline: every stage the baseline already settles counts as confirmed. The session opens with a **scope round** that names the surface the change touches, then works the change at its own lens — a layout change works the affected region with the S1/S2 lens; an element change works the S3 lens; an interaction change works the S4 lens (trigger → feedback → state change → recovery, the state display contracts, keyboard and reduced-motion parity, the agent layer where it participates); a visual polish sweeps the touched surface with the S5 lens. Surfaces the change does not touch stay confirmed; the refinement itself never re-opens them. The annotation view behaves identically in both entries: opening it carries the user's own marks only (no AI marks) and the same toolbar, and every annotation action works the same way.
 
-**The prototype round (when words cannot say it).** Refinement annotating has a ceiling: the user can mark what is wrong but cannot always say what the change should be, and a written annotation never shows what the result looks like. When the user cannot express the change in words, they request a generated prototype from the annotate page; the agent answers with a prototype round on that scope:
+**The alternatives round (when words cannot say it).** Refinement annotating has a ceiling: the user can mark what is wrong but cannot always say what the change should be, and a written annotation never shows what the result looks like. When the user cannot express the change in words, they press the annotate page's alternatives button ("Cannot say it? Give me a few ways"); that option's answer entry then arrives carrying `prototypeRequest: true`, and the annotated capture and the numbered caption notes mark the region. The console attaches no prompt: the flag, the capture and the captions are the whole request. The agent answers with a round of exactly 3 alternatives for the marked region only, everything outside the region staying the confirmed page unchanged:
 
-**Scope ask.** A prototype request starts with one scope question, asked once, in the session's language and novice terms: rebuild every prototype from the first stage, prototype only the marked part, or fold the change into the confirmed prototype (the default — the confirmed page copied 1:1 with the change applied, this section's existing contract). The question tool carries the ask; a console round opens only after the scope is answered. Nothing is generated until it is answered.
+**Scope ask.** A prototype request made in words (not the annotate button, whose scope is always the marked region) starts with one scope question, asked once, in the session's language and novice terms: rebuild every prototype from the first stage, prototype only the marked part, or fold the change into the confirmed prototype (the default — the confirmed page copied 1:1 with the change applied, this section's existing contract). The question tool carries the ask; a console round opens only after the scope is answered. Nothing is generated until it is answered.
 
 - Each variant is a real rendered page: the confirmed real page copied 1:1 with the change applied, so the user sees the result, not a description of it.
+- Every alternative is production 1:1 with real data and real logic: it shows only what ships, every control carries its real behaviour and every value reads its real data (the artifact definition and hard rule 2 own the standard), and each alternative carries its own Success criteria like any other option.
 - Every prototype page carries a header tab row (the variant letters and the function spec) so the variants and the spec flip in place.
 - The annotation view stays entry-uniform on the prototype pages, and the AI evidence vocabulary (move, icon, color) applies to the variants the same way.
-- Any user feedback regenerates only the commented variant and the agent re-confirms it in a new round; the agent never assumes it understood the intent. Uncommented variants stay as they are.
+- Any user feedback regenerates only the commented variant and the agent re-confirms it in a new round, once the regenerated variant passes the pre-ask sweep; the agent never assumes it understood the intent. Uncommented variants stay as they are.
 - After a variant is confirmed, the change is implemented 1:1 into the real page. Prototype pages and the function spec are design-time pages: they never enter the production mirror.
 
 A stage is one or more rounds. Its scope fans out into as many rounds as the scope needs — blocks, elements, scenarios (one combed scenario may need its own round). A stage exits on its exit condition, never on a round count.
 
-Write-in contract: a write-in answer is feedback, never a stage exit. The agent applies the custom answer across the whole artifact first, then re-asks the item with the applied answer rendered as an authored option — the user sees the real result and confirms an authored option before the item closes. A write-in at any stage re-opens every stage from S1, each marked awaiting re-confirmation: a custom answer changes the premise the confirmed stages rest on, so the walk restarts from S1 and closes stage by stage, every stage on an authored confirmation. This re-open-all rule is the greenfield rule: in the refinement entry a write-in re-opens only the scopes its content touches, and untouched surfaces stay confirmed.
+Write-in contract: a write-in answer is feedback, never a stage exit. The agent applies the custom answer across the whole artifact first, then re-asks the item with the applied answer rendered as an authored option — the user sees the real result and confirms an authored option before the item closes. A write-in at any stage re-opens every stage from S1, each marked awaiting re-confirmation: a custom answer changes the premise the confirmed stages rest on, so the walk restarts from S1 and closes stage by stage, every stage on an authored confirmation. This re-open-all rule is the greenfield rule: in the refinement entry a write-in re-opens only the scopes its content touches, and untouched surfaces stay confirmed. The applied result passes the pre-ask sweep before it is re-asked, exactly as a first showing does.
 
-**Self-check before ask.** Every UI task runs its own scripted browser verification before any user-facing ask: the page loads, no page errors fire on the console, and the interactions the round depends on actually work. An artifact that fails its self-check never reaches the user — fix it first; asking the user about a broken artifact is a violation.
+**Self-check before ask.** Every UI task runs its own scripted browser verification before any user-facing ask, and before any UI/UX implementation is handed over: Playwright (its CLI or library) drives the real page the way a user does, with real pointer clicks, typing and key presses and never script shortcuts that skip the UI, and checks that every interaction the round depends on behaves correctly: the page loads, no page errors fire on the console, every control does what its label says, every branch the round offers can be reached, and the state after each step is the one the user would expect. The run takes a screenshot at each key state and the agent looks at every one by eye (Eye check before showing); a screenshot that was not looked at does not count as verification. The self-check also runs a **mechanical consistency sweep** over the real DOM before anything reaches the user: every control, heading and title the icon plan declares carries its icon (none missing, none extra), the icon-text gap follows one uniform rule everywhere, and the accent and radius systems read consistent across the touched surfaces. A sweep failure blocks the ask — fix first, re-run, then show; the sweep's counts ride the round. The sweep has no exemption and runs at two moments: before every round the user is shown (round 0 included, over its console cards), and again after the user's feedback has been applied, before the changed version is shown for re-alignment. It also audits the four visual principles on everything the user will look at, mechanically wherever the DOM can measure them: contrast (the focal element reads first, text contrast passes), repetition (elements of one kind carry one style), alignment (elements sit on shared edges) and proximity (related items sit closer together than unrelated ones); the S5 sweep judges the rest. The icon checks read the plan defined in Icon plan. The criteria pool's script-audited items (icon audit, token consistency) are the same checks seen from the deployment side. An artifact that fails its self-check never reaches the user — fix it first; asking the user about a broken artifact is a violation.
+
+**Eye check before showing.** The scripted sweep does not replace looking: before any capture reaches the user, the agent opens every annotated image and inspects it by eye, at the same two moments the sweep runs (before every round shown, and again on the changed images after the user's feedback is applied). The look asks three things. Is every annotation correct: the frame sits on the part the card asks about, its number matches its remark, and the remark says what the user decides there. Is anything covered: no frame, badge or label hides an element, text or icon, and no two annotations overlap. Is the request met: every change the user asked for since the last showing is visible in the UI/UX now shown, checked item by item against the user's own words. A defect is fixed and the image re-captured before it is shown; an image that was not looked at is not shown.
 
 **Realization gate.** A stage's confirmed output is realized in the artifact before the next stage's round launches: S1's confirmed frame is built as the artifact's real skeleton at true sizes, and every later stage builds on the artifact that embodies all confirmed decisions so far. Every capture follows the decisions — a capture whose context redraws or contradicts a confirmed stage is stale evidence: realize first, re-capture, re-ask. The realization is real, never a mock: from the moment a stage's output is implemented, the production-mirror rules govern it.
 
@@ -82,14 +87,12 @@ One home for the principles every round and stage applies at its own scope. Each
 15. Visual hierarchy — size, colour and spacing steer the eye; the important is seen first.
 16. Novice-first, three costs — assumes a user who has never heard of an agent; designed from the professional viewpoint for the user's understanding, mental effort and operation; minimal is cognitive, not stripped (the Novice-first paragraph owns the full wording).
 17. Decoration stripped — nothing that carries neither information nor affordance; a separator is whitespace by default, and a visible divider must be proven by a functional grouping: a repeated entry list (one row per item) is exactly that proof, while between blocks and sections whitespace carries the separation alone (the criteria pool's divider audit is its check).
-18. Icon consistency — every title and every button control carries an icon from the interface's single declared icon set; icon style and semantics stay consistent; emoji never serves as an icon.
+18. Icon consistency — the icon plan (see Icon plan) is declared once and followed everywhere: every title and every button control carries an icon from the interface's single declared icon set, and nothing outside the plan does; icon style, size and gap stay consistent; emoji never serves as an icon.
 19. Title Case copy — every heading and every button renders its English copy in Title Case; other scripts are out of scope.
 20. Micro-to-medium motion — every interactive operation carries a micro-to-medium transition (a natural slide, fade or scale); nothing heavier than medium; the motion's style follows the host system's native feel first — a natural ease-out slide or fade, spring-light, never showy; reduced motion disables every transition.
 
 Rollback: when any stage changes, every downstream stage is marked awaiting re-confirmation. The direction never flips: a change at a later lens never re-opens an earlier lens's confirmed surface on its own.
 Each stage is drawn in the alignment-table-plus-console format of the console flow below, so its decisions are visible before the next stage starts.
-
-## Round rules
 
 ### The artifact (two servers, two lifetimes)
 
@@ -117,8 +120,9 @@ Router:
 
 | Scenario | Route | Action |
 |---|---|---|
-| Options exist as rendered artifacts | This console (`serve_decision.py`) | Ask directly, one round per related group of elements |
-| Open question, no rendered options yet, or an S1 wireframe round | `/prototype` — **UI branch** | Build switchable variants first (S1: skeleton wireframes, switching outside the page); the variants become this console's evidence |
+| Any UI or UX request, first | This console, round 0 (`serve_decision.py`) | Confirm the material with the user first (Round 0, below); no option is authored and no variant is built until it closes |
+| After round 0: options exist as rendered artifacts | This console (`serve_decision.py`) | Ask directly, one round per related group of elements |
+| After round 0: open question, no rendered options yet, or an S1 wireframe round | `/prototype` — **UI branch** | Build switchable variants first (S1: skeleton wireframes, switching outside the page); the variants become this console's evidence |
 | Logic / state-model question | `/prototype` — **logic branch** | Single shareable HTML file; never starts this server |
 
 Global-to-detail cadence (hard rule):
@@ -130,8 +134,8 @@ Global-to-detail cadence (hard rule):
 Launch, notify, complete (one background task):
 - Start the console as the single background task. Never pass `--no-open` outside maintainer checks.
 - Read the serving URL from the `[OK] serving` stdout line. When the open fails (the `[WARN]` line), the orchestrator opens the URL and brings it to the foreground itself.
-- Once the page is open and in the foreground, notify the user through the question tool that a round waits in the console, and wait (delivery contract: references/question-form.md). When the user answers the notify question, take the round's answers from the server task's output tail (the `[OK] answers ready` line and the JSON after it) — never re-ask, never start a watcher.
-- Do not start the watcher and do not parse the session token: on submit the server prints `[OK] answers ready` with the answers and exits 0, and the task-exit notification is the round's completion.
+- Once the page is open and in the foreground, say in one plain text line that a round waits in the console; the question tool is never used for this notify, and the user's submit is the only signal (delivery contract: references/question-form.md).
+- Completion is the server task's exit notification, never the notify ask's answer: on submit the server writes the answers, prints `[OK] answers ready` with the answers and exits 0; when the task-exit notification arrives, read the round's answers from the server task's output tail (the `[OK] answers ready` line and the JSON after it) and proceed — even when the notify ask is still unanswered. Never re-ask; never start a watcher; never hand-write a polling loop. Do not parse the session token.
 - No submission timeout: the server task waits until the user submits, however long that takes. Pass a bounded timeout only when the user explicitly asks for one.
 
 Card rules (each owned where it lives; this file adds no restatement):
@@ -139,6 +143,28 @@ Card rules (each owned where it lives; this file adds no restatement):
 - The answering channel, the never-plain-text rule, the option count, the write-in and one novice-friendly context line per card live in references/question-form.md (Delivery, Options, Explanation protocol).
 - Per-option evidence, the boxes overlay and the load-time gate live in the Evidence section below; their machine contract lives in `scripts/manifest.json`.
 - Card template structure, icons, console behaviour, input fields, keys and the answers file format are owned by `scripts/manifest.json` and `scripts/serve_decision.py`. Change them there, never here.
+
+### Round 0 (the resource round)
+
+Every UI or UX session opens with round 0, a console round that runs before any option is authored. It puts the material the work rests on in front of the user, so nothing is built on a resource the user has not seen. Round 0 asks no style question: its cards are confirm cards (this is right, or it is not, plus the write-in). It is the case the capture-ownership rule names, a question about the user's own material, so that material is shown, labelled as the baseline. The console contract for round 0 lives in `scripts/manifest.json`.
+
+Its cards, in order:
+
+1. **Replication question**, for prototype-based work only: is the implementation a 1:1 replica of the prototype? The Replication gate below owns the answers and what each adds.
+2. **Resource card**: one row per resource the agent found or the user brought (screenshots and files, the prototype, the live page, the host's UI/UX standard and design tokens, the data source, prior records), each with what it is, a thumbnail or a link, and a baseline mark where it is the user's original. The user confirms each row or corrects it; the write-in adds a missing resource. When the user brought nothing, the card says so and the entry is greenfield.
+3. **Scope card**, refinement entry only: the scope round of the Two entries section.
+
+The pre-flight checks are the agent's own defaults and never a card: the four visual principles (contrast, repetition, alignment, proximity), icon consistency and the eye check of every annotated image run silently before every showing (Self-check before ask and Eye check before showing own the timing), and the user is never asked to confirm them. Under a 1:1 answer the side-by-side parity item (criteria pool item 19) goes into the criteria checklist as a mandatory row (Replication gate).
+
+Round 0 closes when every card is answered. The pre-ask sweep covers it like any round, over the console cards, since no artifact exists yet.
+
+### Replication gate
+
+An implementation based on a prototype opens with one question, asked before anything else: is the implementation a 1:1 replica of the prototype? It is the first card of round 0. The answer is recorded and rides every later round and the closing plan.
+
+- **1:1 replica.** The criteria checklist gains the side-by-side parity item (criteria pool item 19) as a mandatory row. The agent never drops, softens or waives it; only the user's own visual verdict closes it.
+- **Adapted.** The user names each allowed deviation. Everything else is held to the same parity item, and each deviation is listed beside its pair as the only permitted difference.
+- **Not prototype-based.** Item 19 does not apply; items 8 and 9 still do.
 
 ### State display contracts (S4)
 
@@ -169,23 +195,39 @@ The combed inventory also covers the agent layer: every scenario where the agent
 
 Self-learning stays visible and revocable: what the agent learned is shown, adaptation is gradual, and the user can inspect and reset it.
 
+### Icon plan
+
+The icon plan is the interface's one declared rule for where icons go and how they are drawn; the pre-ask sweep and the icon audit check against it. Unless the host's UI/UX standard or the confirmed reference baseline declares another plan, the default goes by meaning, never by decoration:
+
+- Carry an icon: headings and section titles, status tags, and action controls (next, open in a new tab, paste, paging arrows).
+- Carry no icon: numbers and ids, names and content, option titles.
+- Every icon comes from one svg set; emoji and text glyphs (an arrow, a tick, a chevron) never stand in for an icon.
+- Two sizes only: a larger one beside headings, buttons and links, a smaller one inside tags. The icon sits to the left of its text, with one fixed gap per size, the same everywhere.
+
+Sizes and gaps are design tokens: the host's tokens for the artifact, the values in `scripts/manifest.json` for the console.
+
 ### Stage gates
 
 Tick every item at the point it guards. The items verify the rules of this file; they add none.
 
 - [ ] Stage advance: the previous stage's confirmed output is realized in the artifact, and this stage's captures follow it — never a redrawn frame.
 - [ ] Refinement entry: the baseline is named and the scope round closed before any option was authored; untouched surfaces stay confirmed.
-- [ ] Self-check before ask passed: page loads, no page errors, the round's interactions verified by script before the user sees anything.
+- [ ] Self-check before ask passed: Playwright drove the real page with real clicks, typing and key presses, every interaction the round depends on behaved correctly, and the key states were screenshotted and looked at by eye, before the user sees anything and again before every changed version is shown for re-alignment.
+- [ ] Pre-ask consistency sweep ran on the DOM before every round shown and again after every round of user feedback was applied: the four visual principles (contrast, repetition, alignment, proximity), icon presence per the icon plan, uniform icon-text gap, consistent accent and radius; zero unexplained inconsistencies.
+- [ ] Eye check before showing: every annotated image was opened and inspected by eye after its last change; annotations correct, nothing covered, every request since the last showing visibly met.
 - [ ] S1: the region wireframe is skeleton-only at true viewport size; every region's semantic assumptions named and confirmed or answered in a logic sub-round.
 - [ ] S2: content entries only; no interaction drawn.
-- [ ] S3: every visual value from the design tokens; no raw values.
+- [ ] S3: every element drawn production 1:1 with nothing that does not ship; every visual value from the design tokens; no raw values.
 - [ ] S4: the combed inventory (scenario, state machine, agent layer) exists before any option is authored.
 - [ ] S5: the four visual principles swept over the composed page.
 - [ ] Production mirror: real business data only, no non-production elements, captures boxed, live view one click away; every control is wired to real behaviour (never a drawn mockup).
 - [ ] Captures show our artifact, never the user's supplied original; the original is captured only for questions about it.
+- [ ] Every style decision carries exactly 3 authored options, and every capture box carries a remark naming the part the user decides.
 - [ ] Copy assumes a user who has never heard of an agent; designed from the professional viewpoint for the user's understanding, mental and operational costs; minimal is cognitive (features and icons kept), hierarchy clear, configuration user-viewpoint with zero technical terms.
-- [ ] Console: single background task, no --no-open at runtime, notify-and-wait through the question tool, answers read from the task tail, no watcher.
+- [ ] Console: single background task, no --no-open at runtime, notify by one plain text line (never the question tool), the task-exit notification is the completion signal, answers read from the task tail, no watcher, no hand-written polling loop.
 - [ ] Every UI/UX criterion names the deployed environment, the automation tool class, and the pass condition; no verify method names only a local machine.
+- [ ] Replication gate: for a prototype-based implementation the replication question was asked first and its answer is recorded; under a 1:1 answer the parity item sits in the criteria checklist as a mandatory row.
+- [ ] Parity evidence: every pair in the inventory has captures of both sides, side by side, checked at element, colour, layout and operated-behaviour level, with the user's identical verdict; no capture, no pass.
 - [ ] Round close (every S2-S5 round): the confirmed element is appended into the artifact, the whole page re-captured, the version ladder entry and snapshot written, the function spec synced, and the version committed and pushed with its tag — before the next round launches.
 
 ## Evidence
@@ -203,6 +245,7 @@ Evidence first:
 - Whole-page variant copies (S3/S4 options): every element and interaction option's live url shows the whole current artifact copied 1:1 with the candidate applied — never an isolated fragment page — so the user judges the candidate inside the full confirmed context and the round completes in one console launch. After a variant wins, appending it into the artifact is mechanical and needs no re-confirmation round: the user just saw the exact markup in place.
 - Neutral, user-perspective judgement: weigh each design neutrally from the user's point of view, then give the suggestion. Never design from implementation.
 - Every option carries a real rendered comparison from the real environment: change one thing, capture that one thing; label each capture with its option; before/after share the same viewport and width. Compare options side by side.
+- Box remarks: every box carries a remark, a short note naming the part the user decides there. A capture box without a remark is a load error. A part the round does not ask about stays unboxed.
 - Capture ownership: captures show **our artifact, never the user's supplied original**. Once the design phase starts, every capture renders this skill's own design at its current confirmed state; a capture of the user's original prototype is a violation. The original is captured and boxed only when the question is about that original itself (asking about something on it), and such a capture is labelled as the baseline, not as our design.
 - The reference the user confirmed is the acceptance baseline; changing the reference itself starts a new decision round.
 - Freshness: evidence reflects the current code and data; a change voids old captures — re-capture and re-ask, never pass off stale shots.
@@ -214,11 +257,13 @@ Degraded path:
 
 Capture routing: platform-design reference, feature replication research, and DOM/token/screenshot evidence come from the environment's structured browser-inspection tools, with ids and provenance on every capture — never ad-hoc scraping scripts. Scripted browser automation stays for what inspection does not cover: driving interactions (clicks, keyboard, submit round-trips) and scripted regression (pixel diffs, --live checks, RED/GREEN assertions).
 
+Parity evidence (pair sheet): a prototype-based 1:1 implementation keeps one sheet per version, committed with the version tag, one row per pair. A row shows the prototype capture (from the tagged snapshot, never the user's original) beside the implementation capture (from the deployed environment, on the real device when the target is a device), each labelled with version, state, width and device, plus the result at each of the four levels and the trace of the shared operation script. The user's visual verdict closes each row; scripts support the verdict and never replace it. A failed pair goes back to the implementation (to the prototype only when the prototype itself is wrong, which opens a refinement round), and the failed pair and its neighbours are re-captured. Where no deployed environment or device exists yet, the missing pairs are named backfill items (the degraded path rule).
+
 ## Round closing
 
 ### Criteria pool (auto-paired on every UI confirmation)
 
-Once a UI or UX decision is confirmed, pair its criteria on the spot; they enter the criteria checklist and are confirmed like any other criteria (pairing contract: references/design-tree.md):
+Once a UI or UX decision is confirmed, pair its criteria on the spot; they enter the criteria checklist as checkbox lines (checkbox contract: references/design-tree.md) and are confirmed like any other criteria (pairing contract: references/design-tree.md):
 
 1. The rendered result matches the reference at every supported width.
 2. The rendered result matches the reference in every supported language (copy, layout, truncation behaviour).
@@ -238,6 +283,7 @@ Once a UI or UX decision is confirmed, pair its criteria on the spot; they enter
 16. **Real behaviour audit.** A scripted click-through on the deployed page drives every button and interaction and observes the real state change it promises (a badge increments, a record is written, a panel opens); a control with no observable real behaviour fails.
 17. **Real state.** Every displayed value (counts, badges, statuses, timestamps) reads from the real data source at render time; stale, hardcoded, or illustrative values are mockup data and follow hard rule 2. When two surfaces show the same fact, sibling surfaces agree — a mismatch between them is a failure, not a cosmetic bug.
 18. **Version parity.** The deployed build's version tag equals the prototype ladder's tagged version — build version and prototype version are the same number; verified by the version's verify script on the deployed page (the scripted regression committed with the tag) and by the version-control tag list, and a mismatch fails the deployment mirror check. Parallel implementation branches from a tagged version; later alignment rounds keep bumping the ladder without blocking the branch.
+19. **Side-by-side parity (mandatory under 1:1 replication).** The prototype and the real implementation are captured in the same state, viewport and data and placed side by side, one pair per confirmed screen state and per step of every confirmed interaction path, at every supported width. The user inspects each pair by eye, and every pair must be identical at four levels: element (same components, text and icons; none missing, none extra), colour (every visible colour, design-token value included), layout (position, size, spacing, alignment and wrapping), and operated behaviour (one browser-automation script simulates the real user operations against both sides, every control is fully interactive, and every step ends in the same observable state). A pair with any difference is a fix, never a pass. No capture, no comparison, no pass: a build with a missing pair is unverified whatever the scripts report.
 
 Pooled by interface kind:
 - **Generated interfaces (closed component set).** When the interface is generated from data or model output, its component and card types come from a fixed, closed set. The generator may only pick a type from that set; the validator checks fields against a structured model; the renderer draws only components inside the set. A hand-built interface does not need these rules.

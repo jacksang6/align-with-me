@@ -4,7 +4,8 @@
 Writes an SVG that embeds the source PNG at its natural size and draws one
 red box per --box, each with a numbered label. The numbers pair with the
 --note order; note text is logged to stdout only and belongs in the console
-card's delta note, so the artifact carries markers, not paragraphs.
+card's delta note (and in the box "label" of the spec), so the artifact
+carries markers, not paragraphs.
 
 Usage:
     python -B annotate_image.py --img shot.png --out shot-a.svg \\
@@ -12,7 +13,8 @@ Usage:
         --box 400,120,180,90
 
 --box is x,y,w,h in image pixels; repeatable; at least one required.
---note is optional and pairs with the --box of the same order.
+--note is required, once per --box, paired by order: a red box without a
+remark does not tell the user which part to decide.
 The input must be a PNG (the size is read from the IHDR header; no image
 decoder is used). The output serves through the console /img endpoint like
 any png. Exit codes: 0 success; 2 argument or file error ([ERR] + JSON on
@@ -72,10 +74,12 @@ def _parse_box(raw):
 def _clamp_box(index, box, width, height, warns):
     """Keep the box inside the image; report every clamp, never fix silently."""
     x, y, w, h = box
-    nx = max(0, x)
-    ny = max(0, y)
-    nw = min(w, width - nx)
-    nh = min(h, height - ny)
+    nx = max(0, min(x, max(0, width - 1)))
+    ny = max(0, min(y, max(0, height - 1)))
+    x2 = max(nx + 1, min(x + w, width))
+    y2 = max(ny + 1, min(y + h, height))
+    nw = max(1, x2 - nx)
+    nh = max(1, y2 - ny)
     if (nx, ny, nw, nh) != (x, y, w, h):
         warns.append('box %d clamped to the image bounds' % index)
     return nx, ny, nw, nh
@@ -94,9 +98,16 @@ def _box_svg(number, x, y, w, h):
         % (x, y, w, h, _STROKE, cx, cy, _LABEL_R, _STROKE, cx, cy, number))
 
 
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        _emit_error('arg_error', 'invalid arguments', message,
+                    'pass --img <png> --box x,y,w,h --note <text>')
+        raise SystemExit(2)
+
+
 def main(argv):
     _setup_streams()
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
         prog='annotate_image.py',
         description='Draw numbered evidence boxes on a PNG screenshot.')
     parser.add_argument('--img', required=True, help='input PNG path')
@@ -105,8 +116,9 @@ def main(argv):
     parser.add_argument('--box', action='append', default=[], metavar='X,Y,W,H',
                         help='box in image pixels; repeatable; at least one')
     parser.add_argument('--note', action='append', default=[], metavar='TEXT',
-                        help='note for the box of the same order (stdout log '
-                             'only; the words belong in the card delta note)')
+                        help='remark for the box of the same order, one per '
+                             '--box (stdout log only; the words belong in the '
+                             'card delta note)')
     args = parser.parse_args(argv)
     if args.out is not None and Path(args.out).suffix.lower() != '.svg':
         return _emit_error(
@@ -119,6 +131,14 @@ def main(argv):
         return _emit_error('arg_error', 'no box given',
                            'at least one --box x,y,w,h is required',
                            'pass --box for every region that changed')
+    missing = [i + 1 for i in range(len(args.box))
+               if i >= len(args.note) or not args.note[i].strip()]
+    if missing:
+        return _emit_error(
+            'arg_error', 'box without a remark',
+            'box %s has no --note: a red box without a remark does not tell '
+            'the user which part to decide' % ', '.join(str(i) for i in missing),
+            'pass one --note "<what the user decides here>" for every --box')
     src = Path(args.img)
     try:
         data = src.read_bytes()

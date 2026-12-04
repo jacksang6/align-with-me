@@ -143,8 +143,8 @@ def static_checks():
           'never a rebuilt mockup' in uiux_all)
     check('uiux-tree.md annotation view is entry-uniform',
           'behaves identically in both entries' in uiux_all)
-    check('uiux-tree.md opens the prototype round when words cannot say it',
-          'request a generated prototype' in uiux_all
+    check('uiux-tree.md opens the alternatives round when words cannot say it',
+          "press the annotate page's alternatives button" in uiux_all
           and 'copied 1:1 with the change applied' in uiux_all
           and 'header tab row' in uiux_all)
     check('uiux-tree.md regenerates only the commented variant',
@@ -176,12 +176,14 @@ def static_checks():
           'AI replicates production 1:1 from this spec and the prototype HTML'
           in uiux_all
           and 'never implement this page or this tab' in uiux_all)
-    check('code has: AI evidence boxes on the annotate page',
-          "'ai_boxes'" in source and 'grill-ai-box' in source
-          and 'grill-ai-clear' in source and 'grill-ai-restore' in source
-          and "'fmt_ai_count':" in source)
-    # Three annotation tools: box, arrow, eraser (erases user marks and
-    # AI marks alike), as toolbar modes.
+    # Edit mode carries no AI marks: the annotate overlay renders the
+    # user's own marks only; the spec's evidence boxes stay on the
+    # console captures, never in the annotate tab.
+    check('code has: annotate overlay without AI marks',
+          'grill-ai' not in source and "'ai_boxes'" not in source
+          and 'renderAi' not in source and "'fmt_ai_count':" not in source)
+    # Three annotation tools: box, arrow, eraser (erases user marks), as
+    # toolbar modes.
     check('code has: box/arrow/eraser tool modes on the annotate page',
           'grill-tool-arrow' in source and 'grill-tool-eraser' in source
           and 'grill-ann-arrow' in source and "'tool_box':" in source
@@ -197,21 +199,19 @@ def static_checks():
           and re.search(r'id="grill-tool-box"[^>]*>%\(tool_box\)s<', source)
           is None)
     # Icon-only buttons carry the tool alone, so the icon reads at full
-    # weight. The size follows the console's m size class (15px, var
+    # weight. The size follows the console's icon rule (16px on buttons, var
     # --icon-size-m): the tools bar matches the console's icon family and
     # never drifts back to an oversized 20px.
-    check('code has: full-weight 15px tool icons on the tools bar',
-          re.search(r'\.tool-ic \{ width: 15px; height: 15px;', source)
+    check('code has: full-weight 16px tool icons on the tools bar',
+          re.search(r'\.tool-ic \{ width: 16px; height: 16px;', source)
           is not None)
     # The tools live in their own bar at the top of the page, shown only
     # while Annotate is on: idle pages keep the full canvas visible.
-    check('code has: separate top tools bar hidden until Annotate is on',
+    check('code has: the tools ride the same pill and dim while the page is in Try mode',
           'grill-ann-toolbar-top' in source
-          and re.search(r'#grill-ann-toolbar-top \{[^}]*display: none',
+          and re.search(r'body:not\(\.grill-ann-on\) #grill-ann-toolbar-top \{[^}]*pointer-events: none',
                         source) is not None
-          and re.search(r'body\.grill-ann-on #grill-ann-toolbar-top \{ display: flex',
-                        source) is not None
-          and 'grill-tool-group' in source)
+          and 'grill-tool-group' in source and 'grill-ann-try' in source)
     # Verify before it serves: deterministic pre-launch gates on every
     # option url and on the annotator toolbar's completeness.
     check('code has: pre-launch url and toolbar verification',
@@ -230,21 +230,23 @@ def static_checks():
     # is on; dragging it resizes the box (never redraw from scratch).
     check('code has: a resize grip on drawn annotation boxes',
           'grill-ann-grip' in source and "'resize'" in source)
-    # Visual AI annotation kinds: a positional change renders as a move
-    # arrow (from -> to), an icon suggestion renders the real icon in
-    # place, a color suggestion renders current and suggested swatches
-    # with a small hex line. Words never carry these; the code stays in
-    # the spec for implementation.
-    check('code has: visual AI annotation kinds move/icon/color',
-          "'move'" in source and "'icon'" in source and "'color'" in source
-          and 'grill-ai-move' in source and 'grill-ai-icon' in source
-          and 'grill-ai-color' in source)
-    check('code has: color swatches with a small hex line',
-          'grill-ai-swatch' in source and 'grill-ai-hex' in source)
-    # The eraser reaches the AI marks: while the eraser tool is on the
+    # Self-capture, capture-first-then-swap: the page is cloned, every
+    # asset (images, stylesheets with their url() references, canvas
+    # bitmaps) is inlined as a data URL, a residual external reference
+    # or a blank raster aborts the capture - a bad capture never
+    # replaces the console capture.
+    check('code has: capture-first self-capture with asset inlining',
+          'capturePage' in source and 'inlineAssets' in source
+          and 'cloneNode' in source and 'blankRaster' in source
+          and 'external reference' in source
+          and "'grill-ann-cap'" in source
+          and 'capVals' in source
+          and "'fmt_capture_fail_reason':" in source
+          and 'cb(null, ' in source)
+    # The eraser reaches the user marks: while the eraser tool is on the
     # marks become hit-testable, and the tool branch runs before the
     # mark-skip so the skip never shadows the eraser.
-    check('code has: eraser reach over the AI mark layer',
+    check('code has: eraser reach over the user mark layer',
           'eraser-on' in source and "'eraser') {" in source)
     # Generate prototype: an annotate-page action that saves the marks,
     # flags the option, and returns; the console shows a chip and the
@@ -259,7 +261,7 @@ def static_checks():
           and 'margin: 12px auto 18px' in source
           and '.pcount { position: absolute' in source)
     check('code has: white surfaces, segmented progress, merged strip border',
-          '--card: #fff' in source
+          '--card: #FFFFFF' in source
           and '100deg, var(--tint-blue), #f4efff' not in source
           and '.pseg.on' in source
           and 'border-radius: 0 0 10px 10px' in source)
@@ -319,6 +321,29 @@ def static_checks():
     try:
         json.loads(manifest)
         check('manifest.json is valid JSON', True)
+        _dup_keys = []
+        def _no_dups(pairs):
+            seen = {}
+            for k, v in pairs:
+                if k in seen:
+                    _dup_keys.append(k)
+                seen[k] = v
+            return seen
+        _parsed_manifest = json.loads(manifest, object_pairs_hook=_no_dups)
+        _va_entry = next((s for s in _parsed_manifest.get('scripts', []) if s.get('name') == 'validate_artifact.py'), {})
+        _va_oc = _va_entry.get('output_contract', '')
+        check('manifest.json has no duplicate JSON keys and validate_artifact contract stays intact',
+              len(_dup_keys) == 0 and 'behaviour' in _va_oc and 'coverage' in _va_oc and 'version' in _va_oc,
+              f'dup_keys={_dup_keys}')
+        check('manifest.json aligns UI/UX console notify (no question tool)',
+              'notifies the user through the question tool' not in manifest
+              and 'never uses the question tool' in manifest)
+        _manifest_by_name = {s.get('name'): s for s in _parsed_manifest.get('scripts', [])}
+        _disk_scripts = sorted(f.name for f in SCRIPTS.glob('*.py'))
+        _missing_manifest = [n for n in _disk_scripts if n not in _manifest_by_name
+                             or not all(k in _manifest_by_name[n] for k in ('purpose', 'args', 'output_contract', 'exit_codes'))]
+        check('manifest.json documents every script under scripts/',
+              len(_missing_manifest) == 0, f'missing={_missing_manifest}')
     except ValueError as exc:
         check('manifest.json is valid JSON', False, str(exc))
     # Drift guard: script-owned behaviour must be reachable from the manifest.
@@ -328,10 +353,12 @@ def static_checks():
           'string or an array of strings' in manifest)
     check('manifest documents the wireframe evidence mode',
           'wireframe' in manifest and 'the wireframe self-annotates' in manifest)
-    check('manifest documents the visual annotation kinds',
-          'box, move, icon and color' in manifest)
-    check('manifest documents the generate-prototype request',
-          'prototype request' in manifest)
+    check('manifest documents the annotate contract without AI marks',
+          'carries no AI marks' in manifest
+          and 'capture-first-then-swap' in manifest
+          and 'box, move, icon and color' not in manifest)
+    check('manifest documents the alternatives request',
+          'alternatives button' in manifest and 'prototypeRequest: true' in manifest)
     check('manifest keeps image a file location, never a web route',
           'never a web route' in manifest)
     check('manifest documents the paste-to-answer contract',
@@ -346,11 +373,13 @@ def static_checks():
     # The caption note is a growing textarea: typed text wraps, the box
     # grows with the content (a single-line input truncated long notes),
     # Enter finishes, Shift+Enter breaks the line, and the self-capture
-    # serializes the live value into the DOM text node.
+    # serializes the live value into the DOM text node (baked from the
+    # live textareas by data-seq, since the capture runs on a clone).
     check('code has: annotation caption as a growing wrapping textarea',
           "cap = document.createElement('textarea')" in source
           and 'cap.style.height = cap.scrollHeight' in source
-          and 'c.textContent = c.value' in source
+          and 'capVals[c.getAttribute(\'data-seq\')] = c.value' in source
+          and 'c.textContent = (v === undefined) ? c.value : v' in source
           and "ev.key === 'Enter' && !ev.shiftKey" in source
           and re.search(r'\.grill-ann-cap \{[^}]*white-space: pre-wrap',
                         source) is not None)
@@ -401,7 +430,7 @@ def static_checks():
     check('code has: Enter confirms an annotation caption',
           'cap.blur()' in source)
     check('manifest documents the annotation overlay contract',
-          'annotate=1' in manifest and 'Save and replace' in manifest
+          'annotate=1' in manifest and 'Save and return' in manifest
           and 'amber' in manifest and '/annotations' in manifest
           and 'grillSave' in manifest)
     check('manifest documents the gen_xlsx input shape',
@@ -453,6 +482,145 @@ def static_checks():
           and agents.count('- [ ]') >= 10)
     check('AGENTS.md stays a principles file, never a changelog',
           'never turn it into a change log' in agents)
+    # Acceptance criteria are Markdown checkbox lines the agent ticks itself: a box
+    # means verified (verify ran and passed, evidence on the line), never numbered prose.
+    import re as _re
+    logic_t = read(SKILL / 'references' / 'logic-tree.md')
+    doc_t = read(SKILL / 'references' / 'doc-tree.md')
+    uiux_t = read(SKILL / 'references' / 'uiux-tree.md')
+
+    def numbered_after_criteria_head(text):
+        lines = text.split('\n')
+        bad = []
+        for i, ln in enumerate(lines):
+            if 'Acceptance criteria:' in ln:
+                for nxt in lines[i + 1:i + 4]:
+                    if _re.match(r'^[\u2502\s]*\d+\.\s', nxt):
+                        bad.append(nxt.strip()[:40])
+        return bad
+    check('design-tree.md owns the checkbox contract for acceptance criteria',
+          '**Checkbox contract.**' in dtree
+          and '`- [ ] C<n> (<tag>): <criterion> \u2014 verify: <method>`' in dtree
+          and 'A box means verified and nothing else' in dtree
+          and 'only after its verify method ran and passed' in dtree
+          and 'no implementation is handed over while any box is unticked' in dtree)
+    check('design-tree.md writes criteria as checkbox lines everywhere (no numbered criterion lines)',
+          not numbered_after_criteria_head(dtree)
+          and 'Numbered items 1, 2, 3' not in dtree
+          and 'as a numbered line' not in dtree
+          and 'each criterion as a numbered line' not in dtree
+          and '- [ ] \U0001f4cc C<n> (<tag>)' in dtree
+          and 'each criterion as an unticked checkbox line' in dtree)
+    check('design-tree.md close gate ticks the criteria checkboxes',
+          'Criteria are Markdown checkbox lines; a box is ticked only after its verify ran and passed' in dtree)
+    check('logic-tree.md node acceptance items are checkbox lines',
+          not numbered_after_criteria_head(logic_t)
+          and 'Numbered items 1, 2, 3' not in logic_t
+          and '- acceptance (checkbox items, one per line):' in logic_t
+          and '  - [ ] <deterministic criterion \u2014 given <input>' in logic_t
+          and 'checkbox contract' in logic_t)
+    check('logic-tree.md round gates tick the acceptance checkboxes',
+          "Every node's acceptance items are checkbox lines" in logic_t)
+    check('doc-tree.md round gates tick the paired criterion as a checkbox',
+          'paired criterion is a checkbox line' in doc_t)
+    check('uiux-tree.md criteria pool writes criteria as checkbox lines',
+          'they enter the criteria checklist as checkbox lines (checkbox contract: references/design-tree.md)'
+          in uiux_t)
+    check('AGENTS.md pins the criteria checkbox rule and its gate',
+          'Acceptance criteria are Markdown checkbox lines' in agents
+          and 'Criteria checklist: criteria are checkbox lines' in agents)
+    # Every tree's round gates split into silent pre-showing defaults and closing gates.
+    showing = "Before showing (the agent's silent defaults; the user is never asked to confirm them):"
+
+    def gate_halves(text):
+        a = text.find(showing)
+        b = text.find('Before closing:', a + 1) if a >= 0 else -1
+        end = text.find('\n## ', b) if b >= 0 else -1
+        if a < 0 or b < 0 or end < 0:
+            return None
+        def items(seg):
+            return sum(1 for ln in seg.split('\n') if ln.startswith('- [ ]'))
+        return items(text[a:b]), items(text[b:end])
+    for name, body, want in (('design-tree.md', dtree, (4, 6)), ('logic-tree.md', logic_t, (5, 4)),
+                             ('doc-tree.md', doc_t, (2, 3))):
+        check('%s round gates split into silent Before-showing and Before-closing blocks' % name,
+              gate_halves(body) == want and 'Launch:' not in body and '\nClose:' not in body,
+              str(gate_halves(body)))
+    qform = read(SKILL / 'references' / 'question-form.md')
+    check('question-form.md: every option carries Success criteria in checkbox form',
+          'Each option has Reason, Example, Pros, Cons and Success criteria.' in qform
+          and qform.count('Success criteria (choosing this option confirms them too):') == 3
+          and qform.count('      - [ ] C<n> (<tag>): <criterion>') == 3
+          and 'choosing an option confirms the decision and its criteria in one answer' in qform
+          and 'criteria' in qform.split('On the decision console', 1)[-1])
+    check('design-tree.md: criteria align with the decision in the same ask, user-stated needs get them too',
+          'choosing the option confirms the decision and its criteria in one answer' in dtree
+          and 'decision or requirement the user states in their own words' in dtree
+          and 'every requirement the user states gets at least one criterion' in dtree
+          and 'with Pros/Cons and Success criteria' in dtree)
+    check('design-tree.md: the checklist is the implementation-stage success standard',
+          'During implementation the agent works from this checklist' in dtree
+          and 're-runs every verify once more' in dtree)
+    check('doc-tree.md: the diff ask carries its Success criteria',
+          'Success criteria the change must meet' in doc_t
+          and 'and its Success criteria' in doc_t)
+    check('AGENTS.md: criteria are aligned in the same ask and self-checked at implementation',
+          'aligned with the decision in the same ask' in agents
+          and 'Success criteria leads' in agents)
+    sdsrc = read(SCRIPTS / 'serve_decision.py')
+    check('serve_decision.py: option field criteria is documented, validated and rendered',
+          '"pros", "cons", "criteria", "recommended", "probability"' in sdsrc
+          and "('pros', 'cons', 'criteria')" in sdsrc
+          and "'criteria_lead'" in sdsrc and "option.get('criteria')" in sdsrc)
+    check('manifest documents the option success criteria field',
+          'Success criteria detail block' in manifest and 'pros/cons/criteria' in manifest)
+    check('serve_decision.py: the annotate button asks for alternatives, label shown beside the icon',
+          r"'proto_gen': '\u8bf4\u4e0d\u6e05\uff0c\u7ed9\u6211\u51e0\u4e2a\u6539\u6cd5'" in _re.sub(r"'\r?\n\s+'", '', sdsrc)
+          and "'proto_gen': 'Unsure? Give me a few ways'" in sdsrc
+          and 'Generate prototype' not in sdsrc
+          and '<span>%(proto_gen)s</span>' in sdsrc
+          and '#grill-ann-toolbar #grill-ann-proto { width: auto;' in sdsrc
+          and "'proto_requested': 'alternatives requested'" in sdsrc)
+    check('manifest describes the alternatives button, flag and answer',
+          'Generate prototype' not in manifest and 'generate-prototype' not in manifest
+          and 'the alternatives button (icon on the left, its label beside it' in manifest
+          and 'a round of exactly 3 alternatives for the marked region only' in manifest
+          and 'the console attaches no prompt' in manifest
+          and manifest.count('alternatives-requested chip') == 2)
+    check('uiux-tree.md: the alternatives request is 3 options on the marked region, production 1:1',
+          'they request a generated prototype from the annotate page' not in uiux_t
+          and "carrying `prototypeRequest: true`" in uiux_t
+          and 'a round of exactly 3 alternatives for the marked region only' in uiux_t
+          and 'Every alternative is production 1:1 with real data and real logic' in uiux_t
+          and 'not the annotate button, whose scope is always the marked region' in uiux_t)
+    bar_rule = _re.search(r'#grill-ann-toolbar \{ position: fixed;.*?\}', sdsrc, _re.S)
+    btn_rule = _re.search(r'#grill-ann-toolbar button \{[^}]*\}', sdsrc)
+    check('serve_decision.py: the annotate bar is border-box and wraps into rows in a narrow window',
+          bool(bar_rule) and 'flex-wrap: wrap' in bar_rule.group(0)
+          and 'box-sizing: border-box' in bar_rule.group(0)
+          and 'max-width: calc(100vw - 32px)' in bar_rule.group(0)
+          and sdsrc.count('class="annrow"') == 2
+          and 'annhr annhr-end' in sdsrc
+          and '#grill-ann-toolbar.two-rows .annhr-end { visibility: hidden; }' in sdsrc
+          and "classList.toggle('two-rows'" in sdsrc)
+    check('serve_decision.py: toolbar buttons ignore the annotated page button CSS',
+          bool(btn_rule) and all(s in btn_rule.group(0) for s in (
+              'margin: 0', 'width: auto', 'flex: none', 'white-space: nowrap')),
+          btn_rule.group(0) if btn_rule else 'no base button rule')
+    check('manifest describes the two-row bar and the page-CSS isolation',
+          'wraps into two rows when the window is too narrow for one' in manifest
+          and "ignore the annotated page's own button CSS" in manifest)
+    flat_sd = _re.sub(r"'\r?\n\s+'", '', sdsrc)
+    check('serve_decision.py: the single-question page has no note copy, script or wording',
+          "'note_head'" not in sdsrc and "'note_placeholder'" not in sdsrc
+          and "document.getElementById('note')" not in sdsrc
+          and "'subtitle_single': 'Pick one option, then submit; the page confirms and closes by itself.'"
+          in flat_sd
+          and len(_re.findall(r"'subtitle_single': '([^']*)'", flat_sd)) == 2
+          and all('\\u5907\\u6ce8' not in s and 'note' not in s.lower()
+                  for s in _re.findall(r"'subtitle_single': '([^']*)'", flat_sd))
+          and 'the --options fallback page has no note box either' in manifest,
+          'note copy still present')
     check('AGENTS.md index lists every tree file',
           all(marker in agents for marker in (
               '- `references/design-tree.md`', '- `references/logic-tree.md`',
@@ -620,6 +788,11 @@ def static_checks():
           and 'Card rules' in uiux_body)
     check('question-form Delivery owns the never-plain-text rule',
           'never plain-text asking' in read(SKILL / 'references' / 'question-form.md'))
+    _qf_delivery = read(SKILL / 'references' / 'question-form.md')
+    check('question-form Delivery aligns UI/UX console notify (no question tool)',
+          'notify-and-wait channel' not in _qf_delivery
+          and 'never used for console rounds' in _qf_delivery
+          and 'UI and UX questions' in _qf_delivery)
     # Console chrome language: the author sets the page lang to the session
     # language every round; fixed copy renders from the script's built-in
     # table, never authored ad hoc in the spec.
@@ -642,12 +815,94 @@ def static_checks():
     check('logic-tree folds How to ask into Node confirmation',
           '### How to ask' not in read(SKILL / 'references' / 'logic-tree.md')
           and 'Novice mode:' in read(SKILL / 'references' / 'logic-tree.md'))
+    _logic_all = read(SKILL / 'references' / 'logic-tree.md')
+    check('logic-tree carries the result-diff verification standard',
+          '### Result-diff verification standard' in _logic_all
+          and 'Declared blast radius' in _logic_all
+          and 'Two-sided verdict' in _logic_all
+          and 'Alignment protocol' in _logic_all
+          and 'Equation set (E1' in _logic_all
+          and 'Cell-wise exact-equality semantics' in _logic_all
+          and 'Execution carrier' in _logic_all
+          and 'Degraded path (no Before run)' in _logic_all
+          and 'result-diff verification spec' in _logic_all
+          and 'closes with a frozen result-diff verification spec' in _logic_all
+          and 'cascade consistency — a cascading column diffs only' in _logic_all
+          and 'The spec declares the alignment key' in _logic_all
+          and 'the spec names its marker set' in _logic_all
+          and 'representation-exact' in _logic_all
+          and 'NOT EVALUATED - alignment failed' in _logic_all
+          and 'at most 10 example rows' in _logic_all
+          and 'instantiated single-sided against the values the spec declares' in _logic_all
+          and 'become named external gates, each one line' in _logic_all
+          and 'the named key may be a synthetic one' in _logic_all
+          and 'every derived column equals its declared derivation' in _logic_all
+          and 'further degenerate shapes' in _logic_all
+          and 'Trigger test (judged on the confirmed tree' in _logic_all
+          and 'defaults to trigger' in _logic_all
+          and 'no matter the session' in _logic_all
+          and 'No observable output' in _logic_all
+          and 'test-case exemption' in _logic_all
+          and 'names the run window and the executor' in _logic_all
+          and 'delivery point being the round or session that will design it' in _logic_all
+          and 'a greenfield artifact) also freezes its result-diff verification spec' in _logic_all
+          and 'Equation failure and the re-open loop' in _logic_all
+          and 're-open it once' in _logic_all
+          and 'runs a fresh R⁺ against the repaired build' in _logic_all
+          and 'closes only when every equation passes' in _logic_all
+          and 'names its parent column' in _logic_all
+          and 'even when a changed node also writes them' in _logic_all
+          and 'both exit nonzero' in _logic_all
+          and 'the pattern, not the values' in _logic_all
+          and 're-opened responsible nodes after an equation failure' in _logic_all)
     check('SKILL.md exception points instead of restating console behaviour',
           'it opens in the browser automatically' not in skill_md)
+    check('SKILL.md exception aligns UI/UX console notify (no question tool)',
+          'notify-and-wait channel' not in skill_md
+          and 'never used for console rounds' in skill_md
+          and 'UI and UX rounds' in skill_md)
     check('uiux-tree.md stages the evidence: wireframes exempt from boxes',
           'self-annotates' in uiux_bind and '/prototype' in uiux_bind)
     check('uiux-tree.md wireframes render at true page size (1:1 starts here)',
           'true viewport size' in uiux_bind)
+    check('uiux-tree.md notify: one text line, question tool never used for console rounds',
+          'say in one plain text line' in uiux_bind
+          and 'never used for this notify' in uiux_bind
+          and 'notify-and-wait through the question tool' not in uiux_bind)
+    check('console banner: server declares self-monitoring at startup',
+          '[INFO] self-monitor:' in read(SKILL / 'scripts' / 'serve_decision.py'))
+    check('console css: de-slopped (no colored kpi bars, no gradients, flat body)',
+          '#d97706' not in source
+          and 'border-top: 3px solid var(--kc' not in source
+          and '#f1faff' not in source and '#f8f4ff' not in source
+          and '#eef2ff' not in source
+          and '--ai: var(--accent);' not in source
+          and re.search(r'\.pseg\.on\s*\{[^}]*linear-gradient', source) is None
+          and re.search(r'body\s*\{[^}]*linear-gradient', source) is None)
+    check('console annotator: auto-activates Annotate for linked popups',
+          'Auto-activates Annotate for linked popups' in source
+          and 'on = true; refresh();' in source)
+    check('console css: palette Azure x Highlighter, light theme only',
+          '--accent: #1F6BFF' in source
+          and '--honey: #FFC53D' in source
+          and '--canvas: #F1F6FF' in source
+          and '--ai: #7c5cd6' not in source
+          and '#7c5cd6' not in source.lower()
+          and 'color-scheme: light' in source
+          and 'prefers-color-scheme: dark' not in source
+          and re.search(r'body\s*\{[^}]*background: var\(--canvas\)', source)
+          is not None)
+    check('console spec: annotate switch hides entries and serve',
+          "data.get('annotate', True)" in source
+          and "annotate=spec.get('annotate', True)" in source
+          and 'annotate disabled for this spec' in source)
+    check('console icons: branch glyph for the alignment title',
+          "'branch':" in source
+          and "_icon('branch', 'ic ic-sm')" in source)
+    check('uiux-tree.md pre-ask consistency sweep is mechanical',
+          'mechanical consistency sweep' in uiux_bind
+          and 'icon-text gap' in uiux_bind
+          and 'Pre-ask consistency sweep ran' in uiux_bind)
     rules = {'CJK=0': [], 'CRLF in markdown': [], 'no absolute path or user name': []}
     for path in text_files():
         rel = path.relative_to(SKILL).as_posix()
@@ -757,6 +1012,8 @@ def static_checks():
           'gen_function_spec.py' in read(SKILL / 'AGENTS.md'))
     check('AGENTS.md requires verify-before-serve',
           'Verify before it serves' in read(SKILL / 'AGENTS.md'))
+    check('AGENTS.md does not hard-code a host-specific skills directory',
+          '~/.claude/' not in read(SKILL / 'AGENTS.md'))
     # Tree files share one skeleton (AGENTS.md): H1 title first, then the
     # four fixed H2 slots in order. question-form.md is exempt (shared
     # standard, not a tree).
@@ -771,6 +1028,9 @@ def static_checks():
         idx = [tree_text.find(slot) for slot in slots]
         check(name + ' carries the four skeleton slots in order',
               all(i >= 0 for i in idx) and idx == sorted(idx))
+        preamble_body = tree_text[idx[0]:idx[1]] if idx[0] >= 0 and idx[1] > idx[0] else ''
+        check(name + ' keeps branch H3 subsections out of Round preamble',
+              '\n### ' not in preamble_body.replace('\r\n', '\n'))
     # Maintainer checks must never pop the decision console in the user's browser.
     # Every launch of serve_decision.py in this file must pass --no-open within its next lines.
     own = read(SKILL / 'scripts' / SELF).splitlines()
@@ -800,7 +1060,8 @@ def render_checks():
              'options': [
                  {'label': 'Retry', 'probability': 65, 'recommended': True,
                   'why': 'fast path', 'example': 'row 120 failed on timeout',
-                  'pros': ['no manual rerun'], 'cons': ['slower import']},
+                  'pros': ['no manual rerun'], 'cons': ['slower import'],
+                  'criteria': ['C1 (interaction): rows 1-120 import with no manual rerun - verify: run the import and count the rows']},
                  {'label': 'Fail fast', 'probability': 35}]},
             {'qid': 'q2', 'title': 'Bump version', 'context': '',
              'options': [
@@ -812,14 +1073,22 @@ def render_checks():
                  {'label': 'Bump', 'url': 'proto/bump.html',
                   'image': 'shots/bump.png',
                   'boxes': [{'x': 0, 'y': 0, 'w': 2, 'h': 1,
-                             'label': 'bumped region'}]}]},
+                             'label': 'bumped region'}]},
+                 {'label': 'Rework', 'url': 'proto/rework.html',
+                  'image': 'shots/rework.png',
+                  'boxes': [{'x': 0, 'y': 0, 'w': 3, 'h': 1,
+                             'label': 'reworked region'}]}]},
         ],
     }
     (WORK / 'shots').mkdir(exist_ok=True)
     import base64 as _b64
     (WORK / 'shots' / 'box.png').write_bytes(png_bytes(200, 120))
     (WORK / 'shots' / 'bump.png').write_bytes(png_bytes(220, 90))
+    (WORK / 'shots' / 'rework.png').write_bytes(png_bytes(240, 100))
     (WORK / 'proto').mkdir(exist_ok=True)
+    (WORK / 'proto' / 'rework.html').write_text(
+        '<!DOCTYPE html><html><body><p>rework page</p></body></html>',
+        encoding='utf-8')
     (WORK / 'proto' / 'keep.html').write_text(
         '<!DOCTYPE html><html><body><p>keep page</p></body></html>',
         encoding='utf-8')
@@ -829,7 +1098,7 @@ def render_checks():
     spec_path = WORK / 'check-spec.json'
     write(spec_path, json.dumps(spec, ensure_ascii=False, indent=2))
     sys.path.insert(0, str(SCRIPTS))
-    import serve_decision as sd
+    import os, serve_decision as sd
     loaded = sd._load_spec(str(spec_path), static_root=str(WORK))
     html = sd._render_spec_page(loaded['title'], loaded['questions'], loaded['lang'],
                                 loaded['alignment'], loaded['topic'])
@@ -845,6 +1114,9 @@ def render_checks():
           and '<b>\u4f8b\u5982:</b>' in html and '<b>\u4f18\u70b9:</b>' in html
           and '<b>\u7f3a\u70b9:</b>' in html and 'class="recap"' not in html
           and 'Recommended answer:' not in html)
+    check('render: the option success criteria render under Cons with a localized lead',
+          '<b>\u6210\u529f\u6807\u51c6' in html and 'rows 1-120 import with no manual rerun' in html
+          and html.index('<b>\u6210\u529f\u6807\u51c6') > html.index('<b>\u7f3a\u70b9:</b>'))
     check('render: zh page shows Chinese chrome, no English chrome',
           '\u4e00\u6b21\u4e00\u5f20\u5361' in html
           and '\u5199\u51fa\u4f60\u81ea\u5df1\u7684\u7b54\u6848' in html
@@ -865,8 +1137,15 @@ def render_checks():
     check('render: prob_label kept by loader and shown as legend',
           loaded['questions'][0].get('prob_label') == 'Prior probability of adoption'
           and 'class="problegend"' in html)
-    check('render: error page renders', '60%,' in sd._render_error_page('m', 'h'))
-    check('render: confirm page renders', '60%,' in sd._render_confirm('x'))
+    single = sd._render_page('Round', 'round-9', sd._parse_options('Alpha,Beta,Gamma'), [])
+    check('render: the single-question page keeps its options and Submit but has no note box',
+          single.count('type="radio"') == 3 and 'id="submit"' in single
+          and 'id="note"' not in single and '<textarea' not in single
+          and 'add a note' not in single.lower() and 'select_first' in single
+          and "note: ''" in single,
+          'note box still rendered' if 'id="note"' in single else 'see page')
+    check('render: error page renders', 'errbox' in sd._render_error_page('m', 'h'))
+    check('render: confirm page renders', 'class="confirm"' in sd._render_confirm('x'))
     check('render: live rows carry data-qid and the table id',
           'data-qid="q1"' in html and 'data-qid="q2"' in html
           and 'id="aligntable"' in html)
@@ -876,7 +1155,7 @@ def render_checks():
           'class="evbadge"' in html)
     check('render: one capture per option with an open-in-tab link, no iframe',
           'liveframe' not in html
-          and html.count('class="openlink') == 2)
+          and html.count('class="openlink') == 3)
     check('render: KPI row of three cards and in-bar card arrows',
           html.count('class="kpi"') == 3
           and html.count('data-cnav=') == 4
@@ -895,15 +1174,18 @@ def render_checks():
           html.count('<textarea class="owntext"') == 2
           and '<input type="text" class="owntext"' not in html)
     check('render: one annotate-capable openlink, no separate annotate link',
-          html.count('annotate=1') == 2 and 'annotatelink' not in html)
-    check('render: openlink row right-aligned', html.count('class="linkrow"') == 2)
+          html.count('annotate=1') == 3 and 'annotatelink' not in html)
+    check('render: openlink row right-aligned', html.count('class="linkrow"') == 3)
     check('render: annotate href carries card and option indices',
-          html.count('annotate=1&amp;q=') == 2)
+          html.count('annotate=1&amp;q=') == 3)
     check('render: relative url href carries /static/ and a joined query',
           'href="/static/proto/keep.html?variant=1&amp;annotate=1&amp;q=1&amp;o=0"'
           in html)
-    check('render: the write-in box is the only comment field (no per-card note)',
-          'notewrap' not in html and 'id="note' not in html)
+    check('render: no card carries a note box (the write-in is the free-text field)',
+          'class="cardnote"' not in html and 'class="notebox"' not in html
+          and 'id="note0"' not in html)
+    check('render: the next button follows the options',
+          html.index('class="nextbtn"') > html.index('class="olist"'))
     check('render: errors render in flow, never covering card text',
           html.index('id="errorbox"') < html.index('<form')
           and '.errbox { position: static' in html)
@@ -1238,7 +1520,7 @@ def drive_page(url, shot, label):
                   bool(geom) and geom['marks'], str(geom))
         pg.evaluate("document.activeElement && document.activeElement.blur()")
         pg.wait_for_timeout(100)
-        pg.keyboard.press('3')
+        pg.keyboard.press('4')  # three authored options, then the write-in
         pg.wait_for_timeout(150)
         pg.keyboard.type('defer one week')
         pg.wait_for_timeout(200)
@@ -1329,6 +1611,11 @@ def save_flow_check(url):
         check('save flow: annotate tab opens with opener and q/o params',
               ann.evaluate('!!window.opener')
               and 'q=' in ann.url and 'o=' in ann.url, ann.url[:90])
+        ann.click('#grill-ann-try')
+        ann.wait_for_timeout(150)
+        # Auto-annotate lands linked popups inside edit mode already; the
+        # Try click above hands the page back once, the Annotate click
+        # takes it again - drawing and Save must work in both paths alike.
         ann.click('#grill-ann-toggle')
         ann.wait_for_timeout(150)
         ann.mouse.move(400, 300)
@@ -1491,7 +1778,7 @@ def session_token_check():
         custom.unlink()
     proc = subprocess.Popen(
         [sys.executable, '-B', '-u', str(SCRIPTS / 'serve_decision.py'),
-         '--round', '9', '--answers', str(custom), '--port', '8765', '--no-open'],
+         '--round', '9', '--answers', str(custom), '--port', '8932', '--no-open'],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         encoding='utf-8', errors='replace')
     try:
@@ -1562,11 +1849,14 @@ def self_exit_check():
         request = Request(url + '/answer', data=body.encode('utf-8'),
                           headers={'Content-Type': 'application/json'})
         urlopen(request, timeout=5).read()
-        rest = proc.communicate(timeout=10)[0] or ''
+        proc.wait(timeout=10)
+        rest = proc.stdout.read() or ''
         whole = ''.join(seen) + rest
         check('self-exit: server exits 0 after the submit', proc.returncode == 0)
         check('self-exit: stdout carries answers ready + content',
               '[OK] answers ready' in whole and 'round-9' in whole)
+        check('self-exit: startup declares self-monitoring',
+              '[INFO] self-monitor:' in whole)
     finally:
         if proc.poll() is None:
             proc.terminate()
@@ -2458,6 +2748,7 @@ def prelaunch_checks():
     serve = SCRIPTS / 'serve_decision.py'
 
     def spec_with(urls):
+        urls = list(urls) + ['prelaunch-c.html']
         opts = ','.join('{"label": "opt %d", "url": "%s"}'
                         % (i, u) for i, u in enumerate(urls))
         return ('{"title": "prelaunch", "round": 90, "lang": "en", '
@@ -2466,7 +2757,7 @@ def prelaunch_checks():
                 '[{"qid": "q1", "title": "t", "context": "c", '
                 '"evidence": "wireframe", "options": [%s]}]}' % opts)
 
-    for name in ('prelaunch-a', 'prelaunch-b'):
+    for name in ('prelaunch-a', 'prelaunch-b', 'prelaunch-c'):
         write(WORK / (name + '.html'),
               '<!DOCTYPE html><html><body>%s</body></html>' % name)
     # The live-remote case probes against this fixture server.
@@ -2572,7 +2863,7 @@ def error_contract_checks():
           '- [ ] Error reporting' in agents)
     check('manifest documents the [ERR] marker shape',
           '[ERR] marker line' in manifest)
-    for name in ('gen_xlsx.py', 'audit_sections.py'):
+    for name in ('gen_xlsx.py', 'audit_sections.py', 'sweep_ui.py'):
         script = SCRIPTS / name
         if not script.exists():
             check('%s exists' % name, False, str(script))
@@ -2587,7 +2878,7 @@ def error_contract_checks():
     src = read(SCRIPTS / 'serve_decision.py')
     check('annotator styles the top tools bar like the console',
           '#grill-ann-toolbar-top button {' in src
-          and '.tool-ic { width: 15px' in src
+          and '.tool-ic { width: 16px' in src
           and '#grill-ann-toolbar-top button:disabled' in src
           and '#grill-ann-toolbar-top button:focus-visible' in src)
 
@@ -2607,6 +2898,1087 @@ def live_checks(html):
     server_checks()
     answers_flag_check()
     session_token_check()
+    sweep_checks()
+    shot_note_check()
+    lifecycle_regression_check()
+    hardening_check()
+
+
+def console_rule_checks():
+    # Round 0 (the resource round), the style-decision rules (exactly 3
+    # options, a remark on every box), the icon rule (svg only, tags carry
+    # their icon) and the sweep script, checked without a browser.
+    import copy
+    import struct
+    sys.path.insert(0, str(SCRIPTS))
+    import serve_decision as sd
+    skill_md = read(SKILL / 'SKILL.md')
+    tree = read(SKILL / 'references' / 'uiux-tree.md')
+    forms = read(SKILL / 'references' / 'question-form.md')
+    agents = read(SKILL / 'AGENTS.md')
+    manifest = read(SCRIPTS / 'manifest.json')
+    check('SKILL.md: a UI or UX request opens the console at round 0',
+          'A UI or UX request always opens the decision console first'
+          in skill_md and 'round 0' in skill_md)
+    check('uiux-tree.md: round 0 section with its cards and silent pre-flight checks',
+          '### Round 0 (the resource round)' in tree
+          and '**Replication question**' in tree
+          and 'Pre-flight checklist card' not in tree
+          and "The pre-flight checks are the agent's own defaults and never a card" in tree)
+    check('uiux-tree.md: replication gate and parity evidence',
+          '### Replication gate' in tree
+          and 'Parity evidence (pair sheet)' in tree
+          and 'side-by-side parity item' in tree)
+    check('uiux-tree.md: icon plan, eye check and box remarks',
+          '### Icon plan' in tree and '**Eye check before showing.**' in tree
+          and 'Box remarks' in tree)
+    check('question-form.md and uiux-tree.md: a style decision carries exactly 3 options',
+          'exactly 3' in forms and 'exactly 3 authored options' in tree)
+    check('AGENTS.md: eye check and 1:1 replica rules',
+          'inspects it by eye' in agents
+          and 'asks first whether it is a 1:1 replica' in agents)
+    check('manifest documents round 0, remarks, exactly 3 options and the sweep',
+          'intake' in manifest and 'tag_icon' in manifest
+          and 'exactly 3' in manifest and 'label is required' in manifest
+          and 'sweep_ui.py' in manifest and 'a box without a --note' in manifest)
+    check('en and zh chrome tables have the same keys',
+          set(sd._CHROME['en']) == set(sd._CHROME['zh']))
+
+    shots = WORK / 'r0shots'
+    shots.mkdir(exist_ok=True)
+    for k in range(4):
+        (shots / ('s%d.png' % k)).write_bytes(png_bytes(200 + k, 120))
+    spec_file = WORK / 'r0-spec.json'
+
+    def load(spec):
+        write(spec_file, json.dumps(spec, ensure_ascii=False, indent=2))
+        return sd._load_spec(str(spec_file), static_root=None)
+
+    def rejects(name, spec, kind, frag):
+        try:
+            load(spec)
+        except sd._SpecError as exc:
+            hit = [e for e in exc.issues
+                   if e['type'] == kind and frag in json.dumps(e['loc'])]
+            check(name, bool(hit) and all(e.get('fix') for e in hit),
+                  str(exc.issues)[:240])
+            return
+        check(name, False, 'loader accepted the spec')
+
+    r0 = {
+        'title': 'Round 0', 'round': 0, 'topic': 'Checkout page', 'lang': 'en',
+        'alignment': [{'seq': 'Q1', 'question': 'Resources', 'decision': None,
+                       'qid': 'r0'}],
+        'questions': [{
+            'qid': 'r0', 'title': 'Work from these resources?',
+            'context': ['Confirm, correct, or add to the list.'],
+            'evidence': 'intake',
+            'resources': [
+                {'label': 'Your screenshot', 'original': True,
+                 'note': ['Checkout page', 'Baseline, never our design'],
+                 'image': 'r0shots/s0.png'},
+                {'label': 'Host design standard', 'tag': 'Checked every time',
+                 'tag_icon': 'check', 'note': 'None found'},
+                {'label': 'Live page', 'url': 'https://example.com/checkout',
+                 'tag': 'Must have', 'tag_icon': 'lock'}],
+            'options': [{'label': 'Yes, work from this list',
+                         'recommended': True, 'probability': 80},
+                        {'label': 'Not quite', 'probability': 20}]}]}
+    loaded = None
+    try:
+        write(spec_file, json.dumps(r0, ensure_ascii=False, indent=2))
+        loaded = sd._load_spec(str(spec_file), static_root=None)
+    except sd._SpecError as exc:
+        check('round 0: the resource card loads', False, str(exc.issues)[:240])
+    if loaded:
+        page = sd._render_spec_page(loaded['title'], loaded['questions'],
+                                    loaded['lang'], loaded['alignment'],
+                                    loaded['topic'])
+        check('round 0: the resource card loads and renders as a list',
+              loaded['round'] == 0 and 'class="reslist"' in page
+              and page.count('class="res"') == 3 and 'class="evbadge"' not in page)
+        check('round 0: every resource tag carries an svg icon',
+              page.count('class="restag"') == 3
+              and all('<svg' in t for t in re.findall(
+                  r'<span class="restag">(.*?)</span>', page, re.S)))
+        check('round 0: a resource link is one plain open-in-tab link',
+              page.count('class="openlink') == 1
+              and 'href="https://example.com/checkout"' in page)
+    rejects('round 0: a tag without tag_icon is refused (icon rule)',
+            dict(r0, questions=[dict(r0['questions'][0], resources=[
+                dict(r0['questions'][0]['resources'][1], tag_icon='')])]),
+            'missing', 'tag_icon')
+    rejects('round 0: an unknown resources_icon is refused',
+            dict(r0, questions=[dict(r0['questions'][0], resources_icon='smiley')]),
+            'value', 'resources_icon')
+    bad_round = copy.deepcopy(r0)
+    bad_round['round'] = 3
+    rejects('round 0: an intake card in a later round is refused', bad_round,
+            'value', 'evidence')
+    for k in ('resources',):
+        bad = copy.deepcopy(r0)
+        bad['questions'][0].pop('evidence')
+        rejects('round 0: resources on a non-intake card are refused', bad,
+                'value', k)
+
+    def style_spec(evidence, n, boxes):
+        opts = []
+        for k in range(n):
+            o = {'label': 'Option %s' % 'ABCD'[k],
+                 'image': 'r0shots/s%d.png' % k, 'delta': 'x'}
+            if boxes is not None:
+                o['boxes'] = copy.deepcopy(boxes)
+            if evidence == 'degraded':
+                o.pop('image')
+            opts.append(o)
+        return {'title': 'Round 1', 'round': 1, 'lang': 'en',
+                'questions': [{'qid': 'q1', 'title': 'Pick the header',
+                               'context': ['ask'], 'evidence': evidence,
+                               'options': opts}]}
+
+    good = [{'x': 10, 'y': 10, 'w': 100, 'h': 60,
+             'label': 'Header: pick the height'}]
+    try:
+        load(style_spec('wireframe', 3, good))
+        check('style card: 3 options with remarked boxes load', True)
+    except sd._SpecError as exc:
+        check('style card: 3 options with remarked boxes load', False,
+              str(exc.issues)[:240])
+    rejects('style card: 2 options on a wireframe card are refused (exactly 3)',
+            style_spec('wireframe', 2, good), 'value', 'options')
+    rejects('style card: 4 options on a wireframe card are refused (exactly 3)',
+            style_spec('wireframe', 4, good), 'value', 'options')
+    try:
+        load(style_spec('degraded', 2, None))
+        check('style card: a degraded structural comparison keeps 2-3 options', True)
+    except sd._SpecError as exc:
+        check('style card: a degraded structural comparison keeps 2-3 options',
+              False, str(exc.issues)[:240])
+    rejects('style card: a box without a remark is refused',
+            style_spec('wireframe', 3, [{'x': 1, 'y': 1, 'w': 5, 'h': 5}]),
+            'missing', 'label')
+    rejects('style card: a box with a blank remark is refused',
+            style_spec('wireframe', 3,
+                       [{'x': 1, 'y': 1, 'w': 5, 'h': 5, 'label': '  '}]),
+            'missing', 'label')
+
+    # Context written as "**label:** text" (markdown bold around a short
+    # label) renders the label bold and shows no literal marker.
+    colon = chr(0xff1a)
+    lab = ''.join(chr(c) for c in (0x4f60, 0x7684, 0x9009, 0x62e9))
+    forms_md = ('**%s%s** body text' % (lab, colon),
+                '**%s**%s body text' % (lab, colon),
+                '**%s%s body text**' % (lab, colon),
+                '- **%s%s** body text' % (lab, colon),
+                '**Your choice:** body text')
+    for idx, raw in enumerate(forms_md):
+        line = sd._rich_line(raw)
+        check('rich text: bold markers around a label leave no literal ** (form %d)'
+              % (idx + 1), '**' not in line and 'body text' in line, line[:160])
+    check('rich text: the label itself still renders bold',
+          '<b>%s%s</b>' % (lab, colon) in sd._rich_line(forms_md[0]))
+    css = sd._CSS
+    check('icon rule: card arrows, paste chips and annotator crosses are svg, not glyphs',
+          '&#8249;' not in sd._render_spec_page('t', [], 'en', [], 't')
+          and '\\u00d7' not in sd._JS_SPEC
+          and '\\u00d7' not in sd._ANNOTATOR_ASSET
+          and all(k in sd._ICONS for k in ('chev_l', 'chev_r', 'x', 'lock', 'folder')))
+    check('icon rule: bullet and tick are svg masks, one gap per size',
+          '\\2022' not in css and '\\2713' not in css and 'mask' in css
+          and '--icon-size-m: 16px' in css and '--icon-size-sm: 12px' in css
+          and 'gap: 8px !important' in css and 'gap: 6px !important' in css)
+    ann = sd._ANNOTATOR_ASSET
+    check('annotator: palette tokens are literal (no undefined variable), real save id',
+          'var(--' not in ann and '#grill-ann-save' in ann
+          and '#grill-ann-send' not in ann and '#6366f1' not in ann.lower())
+
+    script = SCRIPTS / 'annotate_image.py'
+    src = WORK / 'px-r.png'
+    src.write_bytes(png_bytes(40, 30))
+    out = WORK / 'px-r.svg'
+    result = subprocess.run(
+        [sys.executable, '-B', str(script), '--img', str(src), '--out', str(out),
+         '--box', '0,0,5,5'],
+        capture_output=True, text=True, encoding='utf-8', errors='replace',
+        timeout=30)
+    check('annotate: a box without a --note is refused (exit 2, [ERR] + fix)',
+          result.returncode == 2 and '[ERR]' in result.stderr
+          and 'pass one --note' in result.stderr, result.stderr[:160])
+
+    sweep = SCRIPTS / 'sweep_ui.py'
+    try:
+        compile(read(sweep), str(sweep), 'exec')
+        check('sweep_ui.py compiles', True)
+    except (OSError, SyntaxError) as exc:
+        check('sweep_ui.py compiles', False, str(exc))
+    sweep_src = read(sweep)
+    check('sweep_ui.py checks the icon plan, gaps, repetition, alignment, proximity and contrast',
+          all(rule in sweep_src for rule in (
+              'icon_size', 'icon_gap', 'icon_side', 'icon_missing',
+              'icon_unexpected', 'text_glyph', 'same_kind_style',
+              'edge_align', 'proximity', 'contrast', 'block_overlap',
+              'annotation_overlap', 'markup_leak', 'h_overflow')))
+    check('uiux-tree.md names the measurable sweep checks',
+          'icon-text gap' in tree and 'mechanical consistency sweep' in tree)
+
+
+def shot_note_check():
+    # A screenshot-only option opens annotate through /annotate-shot, Save
+    # swaps its capture back, and the annotator notes ride the answer note
+    # field (the real Submit is never pressed: the page's
+    # own onSubmit builds the payload, which is read, not posted).
+    from urllib.error import HTTPError
+    from playwright.sync_api import sync_playwright
+    spec = {
+        'title': 'Round 9', 'round': 9, 'topic': 'Shot annotate', 'lang': 'en',
+        'alignment': [{'seq': 'Q1', 'question': 'Header', 'decision': None,
+                       'qid': 'q1'}],
+        'questions': [{
+            'qid': 'q1', 'title': 'Which header?', 'context': ['One line.'],
+            'evidence': 'wireframe',
+            'options': [{'label': 'Option %s' % tag, 'image': 'shot-%s.png' % tag,
+                         'delta': 'Header height differs'}
+                        for tag in 'abc']}]}
+    for k, tag in enumerate('abc'):
+        (WORK / ('shot-%s.png' % tag)).write_bytes(png_bytes(320 + k, 200))
+    write(WORK / 'shot-spec.json', json.dumps(spec))
+    serve = SCRIPTS / 'serve_decision.py'
+    proc = subprocess.Popen(
+        [sys.executable, '-B', '-u', str(serve), '--spec',
+         str(WORK / 'shot-spec.json'), '--round', '9', '--port', '8934',
+         '--no-open'],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        encoding='utf-8', errors='replace')
+    try:
+        url = None
+        for line in proc.stdout:
+            if 'serving http://' in line:
+                url = line.split('serving ', 1)[1].split()[0]
+                break
+        check('shot annotate: console started for the screenshot-only spec',
+              url is not None)
+        if url is None:
+            return
+        try:
+            urlopen(url.rstrip('/') + '/annotate-shot?annotate=1&path=%2Fetc%2Fpasswd',
+                    timeout=5)
+            refused = False
+        except HTTPError as err:
+            refused = err.code == 404
+        check('shot annotate: a path that is not an image is refused (404)', refused)
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            ctx = browser.new_context(viewport={'width': 1280, 'height': 900})
+            console = ctx.new_page()
+            errors = []
+            console.on('pageerror', lambda e: errors.append(str(e)))
+            console.goto(url)
+            console.wait_for_timeout(400)
+            hrefs = console.evaluate(
+                "[...document.querySelectorAll('.qcard.active .openlink')]"
+                ".map(a => a.getAttribute('href'))")
+            check('shot annotate: every screenshot-only option has its own entry',
+                  len(hrefs) == 3 and all(h.startswith('/annotate-shot?annotate=1&q=0&o=')
+                                          for h in hrefs), str(hrefs))
+            check('shot annotate: the card has no note box (write-in and annotator captions are the remark paths)',
+                  console.evaluate("document.getElementById('note0') === null"
+                                   " && document.querySelector('.cardnote') === null"))
+            with ctx.expect_page() as popup:
+                console.click('.qcard.active label.opt >> nth=0 >> .openlink')
+            ann = popup.value
+            ann.wait_for_load_state('networkidle')
+            ann.wait_for_timeout(500)
+            ids = ann.evaluate(
+                "['grill-ann-toggle', 'grill-ann-save', 'grill-ann-return',"
+                " 'grill-ann-proto', 'grill-ann-toolbar-top']"
+                ".every(i => !!document.getElementById(i))")
+            img = ann.evaluate(
+                "(() => { const i = document.querySelector('body > img');"
+                " return i ? i.naturalWidth : 0; })()")
+            check('shot annotate: the page carries the full toolbar and the capture',
+                  ids is True and img >= 320, '%s %s' % (ids, img))
+            pill = ann.evaluate(
+                "(() => { const bar = document.getElementById('grill-ann-toolbar');"
+                " const q = s => bar.querySelector(s);"
+                " const actions = [...bar.querySelectorAll('button')].filter(b =>"
+                " !b.closest('#grill-ann-toolbar-top') && !b.closest('#grill-ann-modes')"
+                " && b.id !== 'grill-ann-collapse').map(b => b.id);"
+                " return { actions, modes: !!q('#grill-ann-toggle') && !!q('#grill-ann-try'),"
+                " tools: !!q('#grill-ann-toolbar-top #grill-tool-box'),"
+                " bars: document.querySelectorAll('#grill-ann-toolbar, #grill-ann-toolbar-top')"
+                ".length }; })()")
+            check('annotate pill: one bar holds the mode switch, the tools and exactly 3 buttons',
+                  pill['actions'] == ['grill-ann-save', 'grill-ann-return', 'grill-ann-proto']
+                  and pill['modes'] and pill['tools'], str(pill))
+            alt = ann.evaluate(
+                "(() => { const b = document.getElementById('grill-ann-proto');"
+                " const s = b.querySelector('span'); const v = b.querySelector('svg');"
+                " if (!s || !v) { return null; }"
+                " const sr = s.getBoundingClientRect(); const vr = v.getBoundingClientRect();"
+                " const br = b.getBoundingClientRect();"
+                " return { text: s.innerText.trim(), gap: Math.round(sr.left - vr.right),"
+                " one: sr.height < 24, wide: br.width > 60, h: Math.round(br.height),"
+                " title: b.getAttribute('title') || '' }; })()")
+            check('annotate pill: the alternatives button shows its label beside the icon on one line',
+                  bool(alt) and len(alt['text']) >= 4 and alt['gap'] == 8 and alt['one']
+                  and alt['wide'] and alt['h'] == 32 and len(alt['title']) > len(alt['text']),
+                  str(alt))
+            # C4: a page rule like button { width: 100%; margin-top: 12px } must not reach the bar.
+            hostile = ann.add_style_tag(content='button { width: 100%; margin-top: 12px; }')
+            leak = ann.evaluate(
+                "(() => { const bar = document.getElementById('grill-ann-toolbar');"
+                " const sz = id => { const r = document.getElementById(id).getBoundingClientRect();"
+                " return [Math.round(r.width), Math.round(r.height)]; };"
+                " const labels = [...bar.querySelectorAll('.mode span')]"
+                ".map(s => s.getBoundingClientRect().height < 24);"
+                " const margins = [...bar.querySelectorAll('button')]"
+                ".map(b => getComputedStyle(b).marginTop);"
+                " return { ret: sz('grill-ann-return'), col: sz('grill-ann-collapse'),"
+                " box: sz('grill-tool-box'), undo: sz('grill-ann-undo'),"
+                " save: sz('grill-ann-save'), labels: labels, margins: margins,"
+                " bar: Math.round(bar.getBoundingClientRect().height) }; })()")
+            hostile.evaluate('e => e.remove()')
+            check('annotate pill: a page rule button{width:100%;margin-top:12px} leaves the bar intact',
+                  leak['ret'] == [32, 32] and leak['col'] == [32, 32] and leak['box'] == [32, 32]
+                  and leak['undo'] == [32, 32] and 100 < leak['save'][0] < 260 and leak['save'][1] <= 40
+                  and all(leak['labels']) and all(m == '0px' for m in leak['margins'])
+                  and leak['bar'] < 60, str(leak))
+            # C1 + C3: the bar and every button sit inside the window and are reachable.
+            fits = {}
+            for width in (760, 600, 480):
+                ann.set_viewport_size({'width': width, 'height': 700})
+                ann.wait_for_timeout(250)
+                fits[width] = ann.evaluate(
+                    "(() => { const bar = document.getElementById('grill-ann-toolbar');"
+                    " const iw = window.innerWidth, ih = window.innerHeight;"
+                    " const q = bar.getBoundingClientRect();"
+                    " const bad = [...bar.querySelectorAll('button')].filter(b => {"
+                    " const r = b.getBoundingClientRect();"
+                    " const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);"
+                    " return r.left < 0 || r.right > iw || r.top < 0 || r.bottom > ih"
+                    " || !(hit === b || b.contains(hit)); }).map(b => b.id);"
+                    " return { right: Math.round(q.right), left: Math.round(q.left), bad: bad,"
+                    " over: bar.scrollWidth - bar.clientWidth }; })()")
+            check('annotate pill: at 760, 600 and 480 px the bar and every button stay inside the window',
+                  all(fits[w]['left'] >= 0 and fits[w]['right'] <= w and not fits[w]['bad']
+                      and fits[w]['over'] <= 1 for w in fits), str(fits))
+            # C2: one row (divider kept) on a wide window, two rows (divider hidden) on a narrow one.
+            rows = {}
+            for width in (1280, 600):
+                ann.set_viewport_size({'width': width, 'height': 900})
+                ann.wait_for_timeout(250)
+                rows[width] = ann.evaluate(
+                    "(() => { const bar = document.getElementById('grill-ann-toolbar');"
+                    " const a = document.getElementById('grill-ann-toggle').getBoundingClientRect();"
+                    " const s = document.getElementById('grill-ann-save').getBoundingClientRect();"
+                    " const d = bar.querySelector('.annhr-end');"
+                    " return { two: bar.classList.contains('two-rows'),"
+                    " h: Math.round(bar.getBoundingClientRect().height), split: s.top > a.bottom - 2,"
+                    " div: d ? getComputedStyle(d).visibility : 'none' }; })()")
+            check('annotate pill: one row with its divider on a wide window, two rows without it on a narrow one',
+                  rows[1280] == {'two': False, 'h': rows[1280]['h'], 'split': False, 'div': 'visible'}
+                  and rows[1280]['h'] < 60
+                  and rows[600]['two'] and rows[600]['split'] and rows[600]['div'] == 'hidden'
+                  and rows[600]['h'] > 70, str(rows))
+            ann.set_viewport_size({'width': 1280, 'height': 900})
+            ann.wait_for_timeout(250)
+            ann.click('#grill-ann-try')
+            ann.wait_for_timeout(100)
+            tried = ann.evaluate(
+                "({ on: document.body.classList.contains('grill-ann-on'),"
+                " inert: getComputedStyle(document.getElementById('grill-ann-toolbar-top'))"
+                ".pointerEvents === 'none',"
+                " sel: document.getElementById('grill-ann-try').classList.contains('sel') })")
+            ann.click('#grill-ann-toggle')
+            ann.wait_for_timeout(100)
+            marked = ann.evaluate(
+                "({ on: document.body.classList.contains('grill-ann-on'),"
+                " inert: getComputedStyle(document.getElementById('grill-ann-toolbar-top'))"
+                ".pointerEvents === 'none' })")
+            check('annotate pill: Try hands the page back (tools dim, go inert), Annotate takes it again',
+                  not tried['on'] and tried['inert'] and tried['sel']
+                  and marked['on'] and not marked['inert'], '%s %s' % (tried, marked))
+            before = ann.evaluate(
+                "(() => { const r = document.getElementById('grill-ann-toolbar')"
+                ".getBoundingClientRect(); return [r.left, r.top]; })()")
+            grip = ann.evaluate(
+                "(() => { const r = document.getElementById('grill-ann-grip')"
+                ".getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+            ann.mouse.move(grip[0], grip[1])
+            ann.mouse.down()
+            ann.mouse.move(grip[0] + 200, grip[1] - 150, steps=5)
+            ann.mouse.up()
+            after = ann.evaluate(
+                "(() => { const r = document.getElementById('grill-ann-toolbar')"
+                ".getBoundingClientRect(); return [r.left, r.top]; })()")
+            check('annotate pill: the grip drags the bar around',
+                  abs(after[0] - before[0] - 200) < 3 and abs(after[1] - before[1] + 150) < 3,
+                  '%s -> %s' % (before, after))
+            ann.click('#grill-ann-collapse')
+            ann.wait_for_timeout(100)
+            shown = ("({ bar: getComputedStyle(document.getElementById('grill-ann-toolbar')).display,"
+                     " fab: getComputedStyle(document.getElementById('grill-ann-fab')).display })")
+            collapsed = ann.evaluate(shown)
+            ann.click('#grill-ann-fab')
+            ann.wait_for_timeout(100)
+            opened = ann.evaluate(shown)
+            check('annotate pill: collapse leaves one round badge, the badge opens the bar again',
+                  collapsed['bar'] == 'none' and collapsed['fab'] != 'none'
+                  and opened['bar'] != 'none' and opened['fab'] == 'none',
+                  '%s %s' % (collapsed, opened))
+            box = ann.evaluate(
+                "(() => { const r = document.querySelector('body > img')"
+                ".getBoundingClientRect(); return { x: r.x, y: r.y }; })()")
+            ann.mouse.move(box['x'] + 30, box['y'] + 30)
+            ann.mouse.down()
+            ann.mouse.move(box['x'] + 160, box['y'] + 110, steps=5)
+            ann.mouse.up()
+            ann.wait_for_timeout(300)
+            ann.click('#grill-tool-arrow')
+            ann.mouse.move(box['x'] + 30, box['y'] + 125)
+            ann.mouse.down()
+            ann.mouse.move(box['x'] + 120, box['y'] + 150, steps=5)
+            ann.mouse.up()
+            ann.wait_for_timeout(200)
+            counted = ann.evaluate("document.getElementById('grill-ann-count').textContent")
+            check('annotate pill: the mark count counts boxes and arrows together',
+                  counted == '2', counted)
+            ann.evaluate(
+                "(() => { const c = document.querySelector('.grill-ann-cap');"
+                " c.value = 'header too tall';"
+                " c.dispatchEvent(new Event('input', { bubbles: true })); })()")
+            ann.click('#grill-ann-save')
+            console.wait_for_timeout(2500)
+            check('shot annotate: the annotate tab closes itself after Save',
+                  ann.is_closed())
+            swap = console.evaluate(
+                "(() => { const l = document.querySelectorAll("
+                "'.qcard.active label.opt')[0];"
+                " const i = l.querySelector('img[data-shot]');"
+                " return { data: i.src.slice(0, 11),"
+                " picked: l.querySelector('input').checked }; })()")
+            check('shot annotate: Save swaps the capture back and picks the option',
+                  swap['data'] == 'data:image/' and swap['picked'], str(swap))
+            size = console.evaluate(
+                "(async () => { const i = document.querySelectorAll("
+                "'.qcard.active label.opt')[0].querySelector('img[data-shot]');"
+                " await i.decode(); return [i.naturalWidth, i.naturalHeight]; })()")
+            check('shot annotate: the swapped capture is cropped to the capture, not the window',
+                  size[0] < 500 and size[1] < 400, str(size))
+            payload = json.loads(console.evaluate(
+                "(() => { onSubmit({ preventDefault() {} });"
+                " return document.getElementById('payload').value; })()"))
+            check('shot annotate: the annotator captions ride the answer note field',
+                  payload and payload[0]['note'] == '1: header too tall',
+                  str(payload[0].get('note') if payload else payload))
+            check('shot annotate: no page errors in the round-trip', errors == [],
+                  '; '.join(errors[:3]))
+            browser.close()
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except Exception:
+            proc.kill()
+
+
+def lifecycle_regression_check():
+    # Regressions the full-lifecycle run caught. Annotate mode keeps the page
+    # inert (a mark-click never follows a link or fires a page handler); an
+    # arrow's caption box takes text; zooming a capture neither picks the
+    # option nor auto-advances behind the lightbox; the "prototype
+    # requested" chip only shows while its option is the picked one.
+    from playwright.sync_api import sync_playwright
+    static = WORK / 'life-static'
+    static.mkdir(parents=True, exist_ok=True)
+    write(static / 'live.html',
+          '<!doctype html><meta charset="utf-8"><title>live</title>'
+          '<a id="lnk" href="other.html" style="position:absolute;left:30px;'
+          'top:30px;width:200px;height:40px;display:block">go</a>'
+          '<button id="btn" type="button" style="position:absolute;left:30px;'
+          'top:100px;width:200px;height:40px" '
+          'onclick="window.__clicks=(window.__clicks||0)+1">hit</button>'
+          '<div style="height:700px"></div>')
+    write(static / 'other.html', '<!doctype html><title>other</title><p>other</p>')
+    for k, tag in enumerate('abc'):
+        (WORK / ('life-%s.png' % tag)).write_bytes(png_bytes(320 + k, 200))
+    boxes = [{'x': 10, 'y': 10, 'w': 100, 'h': 40, 'label': 'Header: pick the height'}]
+    spec = {
+        'title': 'Round 9', 'round': 9, 'topic': 'Lifecycle', 'lang': 'en',
+        'alignment': [{'seq': 'Q1', 'question': 'Header', 'decision': None,
+                       'qid': 'q1'}],
+        'questions': [{
+            'qid': 'q1', 'title': 'Which header?', 'context': ['One line.'],
+            'evidence': 'rendered',
+            'options': [{'label': 'Option %s' % tag, 'image': 'life-%s.png' % tag,
+                         'url': 'live.html', 'delta': 'Header height differs',
+                         'boxes': boxes} for tag in 'abc']}]}
+    write(WORK / 'life-spec.json', json.dumps(spec))
+    proc = subprocess.Popen(
+        [sys.executable, '-B', '-u', str(SCRIPTS / 'serve_decision.py'), '--spec',
+         str(WORK / 'life-spec.json'), '--static-root', str(static), '--round', '9',
+         '--port', '8936', '--answers', str(WORK / 'life-answers.json'), '--no-open'],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        encoding='utf-8', errors='replace')
+    try:
+        url = None
+        for line in proc.stdout:
+            if 'serving http://' in line:
+                url = line.split('serving ', 1)[1].split()[0]
+                break
+        check('lifecycle: console started for the live-page spec', url is not None)
+        if url is None:
+            return
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            ctx = browser.new_context(viewport={'width': 1280, 'height': 900})
+            console = ctx.new_page()
+            errors = []
+            console.on('pageerror', lambda e: errors.append(str(e)))
+            console.goto(url)
+            console.wait_for_timeout(400)
+            console.locator('.qcard.active img[data-zoom]').first.click()
+            opened = console.locator('.lightbox').count() == 1
+            console.wait_for_timeout(1100)
+            state = console.evaluate(
+                "({ picked: document.querySelectorAll('input[name=q0]:checked').length,"
+                " active: [...document.querySelectorAll('.qcard')]"
+                ".findIndex(c => c.classList.contains('active')) })")
+            check('lifecycle: zooming a capture opens the lightbox and neither picks nor advances',
+                  opened and state['picked'] == 0 and state['active'] == 0, str(state))
+            console.keyboard.press('Escape')
+            with ctx.expect_page() as popup:
+                console.click('.qcard.active label.opt >> nth=0 >> .openlink')
+            ann = popup.value
+            ann.wait_for_load_state('networkidle')
+            ann.wait_for_timeout(500)
+            ann.evaluate('window.__clicks = 0')
+            ann.mouse.click(60, 120)
+            ann.mouse.click(60, 50)
+            ann.wait_for_timeout(300)
+            check('lifecycle: Annotate mode is inert (no page handler, no navigation)',
+                  ann.evaluate('window.__clicks || 0') == 0
+                  and 'live.html' in ann.url and 'other.html' not in ann.url, ann.url)
+            ann.click('#grill-ann-try')
+            ann.mouse.click(60, 120)
+            check('lifecycle: Try mode lets the page respond',
+                  ann.evaluate('window.__clicks || 0') == 1)
+            ann.click('#grill-ann-toggle')
+            ann.click('#grill-tool-arrow')
+            ann.mouse.move(400, 300)
+            ann.mouse.down()
+            ann.mouse.move(520, 380, steps=5)
+            ann.mouse.up()
+            cap = ann.locator('.grill-ann-cap').first
+            cap.click()
+            ann.keyboard.type('move this')
+            ann.keyboard.press('Enter')
+            check('lifecycle: an arrow caption takes text while Annotate is on',
+                  cap.input_value() == 'move this', cap.input_value())
+            ann.click('#grill-ann-proto')
+            console.wait_for_timeout(2500)
+            chip = console.evaluate(
+                "(() => { const l = document.querySelectorAll('.qcard.active label.opt')[0];"
+                " const c = l.querySelector('.protochip');"
+                " return c ? getComputedStyle(c).display : 'none'; })()")
+            check('lifecycle: the prototype request shows its chip on the picked option',
+                  chip != 'none', chip)
+            console.locator('.qcard.active label.opt').nth(1).locator('.otitle').click()
+            console.wait_for_timeout(200)
+            chip2 = console.evaluate(
+                "(() => { const l = document.querySelectorAll('.qcard.active label.opt')[0];"
+                " const c = l.querySelector('.protochip');"
+                " return c ? getComputedStyle(c).display : 'none'; })()")
+            payload = json.loads(console.evaluate(
+                "(() => { onSubmit({ preventDefault() {} });"
+                " return document.getElementById('payload').value; })()"))
+            check('lifecycle: picking another option hides the chip and drops the request',
+                  chip2 == 'none' and 'prototypeRequest' not in payload[0],
+                  '%s %s' % (chip2, payload[0]))
+            check('lifecycle: no page errors', errors == [], '; '.join(errors[:3]))
+            browser.close()
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except Exception:
+            proc.kill()
+
+
+def hardening_check():
+    # Three behaviours that protect the user's work and the answers sink:
+    # a POST from another site is refused, a refresh keeps the answers (and a
+    # finished round clears them), and an annotate tab that holds unsaved
+    # marks asks the browser before it is replaced.
+    import html as htmllib
+    from urllib.error import HTTPError
+    from playwright.sync_api import sync_playwright
+    static = WORK / 'hard-static'
+    static.mkdir(parents=True, exist_ok=True)
+    write(static / 'live.html',
+          '<!doctype html><meta charset="utf-8"><title>live</title>'
+          '<p style="margin:40px">live page</p><div style="height:700px"></div>')
+    for k, tag in enumerate('abc'):
+        (WORK / ('hard-%s.png' % tag)).write_bytes(png_bytes(320 + k, 200))
+    boxes = [{'x': 10, 'y': 10, 'w': 100, 'h': 40, 'label': 'Header: pick the height'}]
+
+    def question(qid, title):
+        return {
+            'qid': qid, 'title': title, 'context': ['One line.'],
+            'evidence': 'rendered',
+            'options': [{'label': 'Option %s' % tag, 'image': 'hard-%s.png' % tag,
+                         'url': 'live.html', 'delta': 'Header height differs',
+                         'boxes': boxes} for tag in 'abc']}
+    spec = {
+        'title': 'Round 9', 'round': 9, 'topic': 'Hardening', 'lang': 'en',
+        'alignment': [{'seq': 'Q1', 'question': 'First', 'decision': None, 'qid': 'q1'},
+                      {'seq': 'Q2', 'question': 'Second', 'decision': None, 'qid': 'q2'}],
+        'questions': [question('q1', 'First?'), question('q2', 'Second?')]}
+    write(WORK / 'hard-spec.json', json.dumps(spec))
+    answers = WORK / 'hard-answers.json'
+    if answers.exists():
+        answers.unlink()
+    proc = subprocess.Popen(
+        [sys.executable, '-B', '-u', str(SCRIPTS / 'serve_decision.py'), '--spec',
+         str(WORK / 'hard-spec.json'), '--static-root', str(static), '--round', '9',
+         '--port', '8937', '--answers', str(answers), '--no-open'],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        encoding='utf-8', errors='replace')
+    try:
+        url = None
+        token = None
+        for line in proc.stdout:
+            if line.startswith('[INFO] session '):
+                token = line.split('session ', 1)[1].strip()
+            if 'serving http://' in line:
+                url = line.split('serving ', 1)[1].split()[0]
+                break
+        check('hardening: console started for the two-card spec', url is not None)
+        if url is None:
+            return
+        good = [{'qid': 'q1', 'choice': 'Option a', 'note': '', 'ts': 1},
+                {'qid': 'q2', 'choice': 'Option a', 'note': '', 'ts': 1}]
+
+        def post(path, body, headers):
+            req = Request(url + path, data=json.dumps(body).encode('utf-8'),
+                          headers=dict({'Content-Type': 'application/json'}, **headers))
+            try:
+                with urlopen(req, timeout=5) as resp:
+                    return resp.status
+            except HTTPError as exc:
+                return exc.code
+            except OSError:
+                return 0  # the server went away (a wrongly accepted answer ends the round)
+        codes = [post('/answer', good, h) for h in (
+            {'Origin': 'http://evil.example'}, {'Origin': 'null'},
+            {'Sec-Fetch-Site': 'cross-site'}, {'Sec-Fetch-Site': 'same-site'},
+            {'Sec-Fetch-Site': 'cross-site', 'Origin': url})]
+        codes.append(post('/annotations', {'url': '/x', 'title': 't', 'proto': True,
+                                           'boxes': []}, {'Origin': 'http://evil.example'}))
+        check('origin: a POST from another site or another port is refused (403)',
+              codes == [403] * 6, str(codes))
+        check('origin: a refused submission wrote nothing and the round stays open',
+              not answers.exists() and proc.poll() is None)
+        okc = [post('/annotations', {'url': '/x', 'title': 't', 'proto': True, 'boxes': []}, h)
+               for h in ({'Sec-Fetch-Site': 'same-origin'}, {'Origin': url}, {})]
+        check('origin: same-origin, matching-Origin and header-less POSTs are accepted',
+              okc == [200, 200, 200], str(okc))
+        with urlopen(url + '/', timeout=5) as resp:
+            first = resp.read().decode('utf-8', 'replace')
+        check('draft: the page carries this run\'s session token',
+              token is not None and 'name="grill-session" content="%s"' % token in first)
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            ctx = browser.new_context(viewport={'width': 1280, 'height': 900})
+            other = ctx.new_page()
+            other.goto('about:blank')
+            other.set_content(
+                '<form id="f" method="post" action="%s/answer">'
+                '<input name="payload" value="%s"></form>'
+                % (url, htmllib.escape(json.dumps(good), quote=True)))
+            with other.expect_navigation():
+                other.evaluate("document.getElementById('f').submit()")
+            check('origin: a real form POST from another site is refused in the browser',
+                  'forbidden' in other.inner_text('body') and not answers.exists())
+            other.close()
+            console = ctx.new_page()
+            errors = []
+            console.on('pageerror', lambda e: errors.append(str(e)))
+            console.goto(url)
+            console.wait_for_timeout(400)
+            dialogs = []
+            mode = ['stay']
+
+            def on_dialog(dlg):
+                dialogs.append(dlg.type)
+                if mode[0] == 'stay':
+                    dlg.dismiss()
+                else:
+                    dlg.accept()
+            with ctx.expect_page() as popup:
+                console.click('.qcard.active label.opt >> nth=0 >> .openlink')
+            ann = popup.value
+            ann.on('dialog', on_dialog)
+            ann.wait_for_load_state('networkidle')
+            ann.wait_for_timeout(500)
+            ann.mouse.move(150, 150)
+            ann.mouse.down()
+            ann.mouse.move(300, 230, steps=5)
+            ann.mouse.up()
+            ann.wait_for_timeout(200)
+            console.click('.qcard.active label.opt >> nth=1 >> .openlink')
+            console.wait_for_timeout(900)
+            check('annotate: replacing a tab that holds unsaved marks asks first; Cancel keeps them',
+                  dialogs == ['beforeunload'] and 'o=0' in ann.url
+                  and ann.locator('.grill-ann-box').count() == 1,
+                  '%s %s %d' % (dialogs, ann.url, ann.locator('.grill-ann-box').count()))
+            mode[0] = 'go'
+            console.click('.qcard.active label.opt >> nth=1 >> .openlink')
+            ann.wait_for_timeout(1500)
+            check('annotate: choosing Leave opens the new option in the same tab',
+                  dialogs == ['beforeunload', 'beforeunload'] and 'o=1' in ann.url
+                  and ann.locator('.grill-ann-box').count() == 0,
+                  '%s %s' % (dialogs, ann.url))
+            ann.mouse.move(150, 150)
+            ann.mouse.down()
+            ann.mouse.move(300, 230, steps=5)
+            ann.mouse.up()
+            ann.wait_for_timeout(200)
+            ann.click('#grill-ann-save')
+            for _ in range(40):
+                if ann.is_closed():
+                    break
+                console.wait_for_timeout(100)  # pumps the browser events
+            check('annotate: Save and return closes the tab without a prompt',
+                  ann.is_closed() and dialogs == ['beforeunload', 'beforeunload'],
+                  '%s closed=%s' % (dialogs, ann.is_closed()))
+            console.wait_for_timeout(900)
+            console.reload()
+            console.wait_for_timeout(900)
+            probe = ("(() => ({"
+                     " picked: [...document.querySelectorAll('input[name=q0]')].findIndex(r => r.checked),"
+                     " badge: document.querySelectorAll('.qcard')[0].querySelectorAll('.savebadge').length,"
+                     " shot: (document.querySelectorAll('.qcard')[0].querySelectorAll('label.opt')[1]"
+                     ".querySelector('img[data-shot]') || {}).src || '',"
+                     " decided: document.querySelector('#kpi-decided b').textContent,"
+                     " active: [...document.querySelectorAll('.qcard')]"
+                     ".findIndex(c => c.classList.contains('active')) }))()")
+            st = console.evaluate(probe)
+            check('draft: a refresh restores the pick and the annotated capture',
+                  st['picked'] == 1 and st['badge'] == 1
+                  and st['shot'].startswith('data:image/png') and st['decided'] == '1',
+                  str({k: (v if k != 'shot' else v[:20]) for k, v in st.items()}))
+            console.wait_for_timeout(1100)
+            check('draft: a restore never auto-advances',
+                  console.evaluate(probe)['active'] == 0)
+            console.evaluate('show(1)')
+            console.locator('.qcard.active label.opt').last.locator('.otitle').click()
+            console.fill('#own1', 'my own words')
+            console.wait_for_timeout(500)
+            console.reload()
+            console.wait_for_timeout(900)
+            st2 = console.evaluate(
+                "(() => ({ own: document.getElementById('own1').value,"
+                " ownChecked: !!document.querySelector('input[name=q1][data-own]:checked'),"
+                " decided: document.querySelector('#kpi-decided b').textContent,"
+                " active: [...document.querySelectorAll('.qcard')]"
+                ".findIndex(c => c.classList.contains('active')) }))()")
+            check('draft: a refresh restores a write-in answer and the card you were on',
+                  st2['own'] == 'my own words' and st2['ownChecked']
+                  and st2['decided'] == '2' and st2['active'] == 1, str(st2))
+            console.evaluate('show(2)')
+            with console.expect_navigation():
+                console.click('#submit')
+            console.wait_for_timeout(400)
+            left = console.evaluate(
+                "Object.keys(localStorage).filter(k => k.indexOf('grill-draft:') === 0).length")
+            check('draft: the confirmation page clears the draft', left == 0, str(left))
+            try:
+                proc.wait(timeout=10)
+            except Exception:
+                pass
+            check('origin: a real same-origin submit still goes through',
+                  answers.exists() and proc.returncode == 0)
+            check('hardening: no page errors', errors == [], '; '.join(errors[:3]))
+            browser.close()
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except Exception:
+                proc.kill()
+
+
+def sweep_checks():
+    # The console runs its own style sweep: every card of the fixture page,
+    # as shown and with its first option picked, comes back with no finding;
+    # and the sweep can fail (a widened icon gap is found).
+    serve = SCRIPTS / 'serve_decision.py'
+    proc = subprocess.Popen(
+        [sys.executable, '-B', '-u', str(serve), '--spec',
+         str(WORK / 'check-spec.json'), '--round', '9', '--port', '8798',
+         '--no-open', '--static-root', str(WORK)],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        encoding='utf-8', errors='replace')
+    try:
+        url = None
+        for line in proc.stdout:
+            if 'serving http://' in line:
+                url = line.split('serving ', 1)[1].split()[0]
+                break
+        check('sweep: console started for the style sweep', url is not None)
+        if url is None:
+            return
+        sweep = SCRIPTS / 'sweep_ui.py'
+        run = subprocess.run(
+            [sys.executable, '-B', str(sweep), '--url', url, '--cards'],
+            capture_output=True, text=True, encoding='utf-8', errors='replace',
+            timeout=240)
+        try:
+            rep = json.loads(run.stdout)
+        except ValueError:
+            rep = {'findings': [{'rule': 'unparsable', 'detail': run.stderr[:200]}],
+                   'stats': {}}
+        first = ['%s %s %s' % (f['rule'], f.get('selector', ''), f.get('detail', '')[:80])
+                 for f in rep['findings'][:3]]
+        check('sweep: every console card passes the style sweep (exit 0, no finding)',
+              run.returncode == 0 and not rep['findings'], '; '.join(first))
+        stats = rep.get('stats', {})
+        check('sweep: it measured icons, kinds, text and shared edges',
+              stats.get('icons', 0) > 0 and stats.get('kinds', 0) > 0
+              and stats.get('text', 0) > 0 and stats.get('stacks', 0) > 0,
+              str(stats)[:160])
+        bad = subprocess.run(
+            [sys.executable, '-B', str(sweep), '--url', url, '--eval',
+             "show(0); document.querySelector('.qcard.active .nextbtn')"
+             ".style.setProperty('gap', '2px', 'important')"],
+            capture_output=True, text=True, encoding='utf-8', errors='replace',
+            timeout=120)
+        try:
+            bad_rules = {f['rule'] for f in json.loads(bad.stdout)['findings']}
+        except ValueError:
+            bad_rules = set()
+        check('sweep: a widened or squeezed icon gap is found (exit 1)',
+              bad.returncode == 1 and 'icon_gap' in bad_rules, str(bad_rules))
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+        proc.wait(timeout=10)
+
+
+def hardening_checks():
+    """Regression checks for inline script JSON escaping, Title Case version tags,
+    POSIX TIME_WAIT port reuse, and /img spec allowlisting."""
+    import serve_decision as sd
+    # 1. Inline script JSON escaping
+    q = {
+        'qid': 'q1</script>',
+        'title': 'Fix </script> tag',
+        'context': 'Pick one',
+        'evidence': 'degraded',
+        'options': [
+            {'label': 'Opt A', 'probability': 60, 'why': 'w', 'example': 'e',
+             'pros': ['p'], 'cons': ['c'], 'criteria': ['- [ ] C1 (uiux): ok']},
+            {'label': 'Opt B', 'probability': 40, 'why': 'w', 'example': 'e',
+             'pros': ['p'], 'cons': ['c'], 'criteria': ['- [ ] C2 (uiux): ok']},
+        ],
+    }
+    with tempfile.TemporaryDirectory() as td_esc:
+        sp = Path(td_esc) / 'esc.json'
+        sp.write_text(json.dumps({
+            'lang': 'en', 'topic': 'Test',
+            'alignment': [{'seq': 'Q1', 'question': 'Q', 'decision': None, 'qid': 'q1</script>'}],
+            'questions': [q],
+        }), encoding='utf-8')
+        loaded_esc = sd._load_spec(str(sp))
+    rendered = sd._render_spec_page('Round 1', loaded_esc['questions'], lang='en',
+                                    alignment=loaded_esc['alignment'], topic='Test')
+    check('serve_decision: inline script JSON escapes </script> cleanly',
+          '"q1</script>"' not in rendered and '"Fix </script> tag"' not in rendered
+          and 'q1<\/script>' in rendered)
+
+    # 2. Title Case accepts version tags and digit-prefixed acronyms
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        ok_html = tmp / 'ok.html'
+        ok_html.write_text(
+            '<!doctype html><html lang="en"><body>'
+            '<button>v0.1</button><button>2FA Setup</button>'
+            '<h1>v1.2.3</h1></body></html>',
+            encoding='utf-8')
+        r_ok = subprocess.run(
+            [sys.executable, '-B', str(SCRIPTS / 'validate_artifact.py'),
+             '--html', str(ok_html), '--lang', 'en',
+             '--skip', 'icons,dividers,dock,motion,tokens,behaviour'],
+            capture_output=True, text=True, encoding='utf-8', errors='replace')
+        check('validate_artifact: Title Case accepts version tags and 2FA acronyms',
+              r_ok.returncode == 0, r_ok.stderr.strip()[:200])
+
+        # 3. POSIX TIME_WAIT reuse
+        check('serve_decision: POSIX enables allow_reuse_address for TIME_WAIT',
+              sd._DecisionServer.allow_reuse_address == (__import__('os').name != 'nt'))
+
+        # 4. /img allowlist refuses unreferenced PNGs on disk
+        png = (b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01'
+               b'\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89'
+               b'\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01'
+               b'\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82')
+        allowed_img = tmp / 'allowed.png'
+        secret_img = tmp / 'secret.png'
+        allowed_img.write_bytes(png)
+        secret_img.write_bytes(png)
+        spec_file = tmp / 'r0.json'
+        spec_file.write_text(json.dumps({
+            'round': 0, 'lang': 'en', 'topic': 'Allowlist',
+            'alignment': [{'seq': 'R0', 'question': 'Check', 'decision': None, 'qid': 'r0'}],
+            'questions': [{
+                'qid': 'r0', 'title': 'Check', 'context': 'Ctx', 'evidence': 'intake',
+                'resources': [{'label': 'Allowed', 'image': str(allowed_img), 'tag': 'Base', 'tag_icon': 'doc'}],
+                'options': [
+                    {'label': 'Yes', 'probability': 80, 'why': 'w', 'example': 'e', 'pros': ['p'], 'cons': ['c'], 'criteria': ['- [ ] C1 (uiux): ok']},
+                    {'label': 'No', 'probability': 20, 'why': 'w', 'example': 'e', 'pros': ['p'], 'cons': ['c'], 'criteria': ['- [ ] C2 (uiux): ok']},
+                ],
+            }],
+        }), encoding='utf-8')
+        proc = subprocess.Popen(
+            [sys.executable, '-B', '-u', str(SCRIPTS / 'serve_decision.py'),
+             '--spec', str(spec_file), '--round', '0',
+             '--answers', str(tmp / 'ans.json'), '--port', '8983', '--no-open'],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            encoding='utf-8', errors='replace')
+        try:
+            url = None
+            for line in proc.stdout:
+                if 'serving http://' in line:
+                    url = line.split('serving ', 1)[1].split()[0]
+                    break
+            ok_code, bad_code = None, None
+            if url:
+                import urllib.parse, urllib.error
+                ok_code = urlopen(url + '/img?path=' + urllib.parse.quote(str(allowed_img), safe=''), timeout=5).status
+                try:
+                    bad_code = urlopen(url + '/img?path=' + urllib.parse.quote(str(secret_img), safe=''), timeout=5).status
+                except urllib.error.HTTPError as e:
+                    bad_code = e.code
+            check('serve_decision: /img serves spec image (200) and refuses unreferenced image (403)',
+                  ok_code == 200 and bad_code == 403, f'ok={ok_code}, bad={bad_code}')
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+            proc.wait(timeout=5)
+
+
+
+def audit_wave_regression_checks():
+    """Regression checks pinned from the 10x5 multi-dimensional subagent audit."""
+    import serve_decision as sd
+
+    # 1. All scripts under scripts/ compile cleanly (in-memory, no __pycache__)
+    bad_compile = []
+    for pyf in sorted(SCRIPTS.glob('*.py')):
+        try:
+            compile(pyf.read_text(encoding='utf-8'), str(pyf), 'exec')
+        except SyntaxError as exc:
+            bad_compile.append(f'{pyf.name}: {exc}')
+    check('all scripts under scripts/ compile cleanly', len(bad_compile) == 0, '; '.join(bad_compile))
+
+    # 2. gen_verify_script --prev-snapshot produces valid Python & escapes --url
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        snap = tmp / 'prev.html'
+        snap.write_text('<div>ok</div>', encoding='utf-8')
+        vout = tmp / 'verify_v0.9.py'
+        r = subprocess.run(
+            [sys.executable, '-B', str(SCRIPTS / 'gen_verify_script.py'),
+             '--version', 'v0.9', '--url', "https://example.com/?a=';import os#",
+             '--prev-snapshot', str(snap), '--out', str(vout)],
+            capture_output=True, text=True, encoding='utf-8', errors='replace')
+        compiles = False
+        if r.returncode == 0 and vout.is_file():
+            try:
+                compile(vout.read_text(encoding='utf-8'), str(vout), 'exec')
+                compiles = True
+            except SyntaxError:
+                compiles = False
+        check('gen_verify_script: --prev-snapshot and quoted --url produce valid safe Python',
+              r.returncode == 0 and compiles, r.stderr.strip()[:160])
+
+        # 3. validate_artifact: line-level baseline catches deleted line; v1 != v10; role=tab; reduced-motion 0s; file:// rejected
+        base_f = tmp / 'base.html'
+        base_f.write_text('<div>Confirmed Line One</div>\n<div>Confirmed Line Two</div>\n', encoding='utf-8')
+        del_f = tmp / 'del.html'
+        del_f.write_text('<div>Confirmed Line One</div>\n<span>C o n f i r m e d L i n e T w o</span>\n', encoding='utf-8')
+        r_base = subprocess.run(
+            [sys.executable, '-B', str(SCRIPTS / 'validate_artifact.py'),
+             '--html', str(del_f), '--baseline', str(base_f),
+             '--skip', 'icons,dividers,dock,titles,motion,tokens,behaviour'],
+            capture_output=True, text=True, encoding='utf-8', errors='replace')
+        check('validate_artifact: baseline uses line-level subsequence (catches deleted line)',
+              r_base.returncode == 2 and 'baseline' in r_base.stderr)
+
+        ver_f = tmp / 'ver.html'
+        ver_f.write_text(
+            '<!doctype html><html lang="en"><head><style>'
+            '.btn{background:var(--b);transition:opacity 200ms ease;}'
+            '@media (prefers-reduced-motion: reduce){.btn{transition-duration:0s;}}'
+            '</style></head><body>'
+            '<button class="btn"><span><svg></svg></span>Save</button>'
+            '<div class="dock collapsed"><button class="btn"><svg></svg>v10</button>'
+            '<button role="tab"><svg></svg>A</button><button role="tab"><svg></svg>B</button>'
+            '<button role="tab"><svg></svg>C</button><button role="tab"><svg></svg>D</button>'
+            '</div><script>1</script></body></html>', encoding='utf-8')
+        r_v1 = subprocess.run(
+            [sys.executable, '-B', str(SCRIPTS / 'validate_artifact.py'),
+             '--html', str(ver_f), '--expect-version', 'v1'],
+            capture_output=True, text=True, encoding='utf-8', errors='replace')
+        r_v10 = subprocess.run(
+            [sys.executable, '-B', str(SCRIPTS / 'validate_artifact.py'),
+             '--html', str(ver_f), '--expect-version', 'v10'],
+            capture_output=True, text=True, encoding='utf-8', errors='replace')
+        check('validate_artifact: v1 does not match v10; role=tab, nested svg and reduced-motion 0s pass',
+              r_v1.returncode == 2 and 'version' in r_v1.stderr and r_v10.returncode == 0,
+              f'v1={r_v1.returncode}, v10={r_v10.returncode} {r_v10.stderr[:160]}')
+
+        r_file = subprocess.run(
+            [sys.executable, '-B', str(SCRIPTS / 'validate_artifact.py'),
+             '--url', 'file:///etc/passwd'],
+            capture_output=True, text=True, encoding='utf-8', errors='replace')
+        check('validate_artifact: --url rejects file:// with [ERR]+JSON (exit 2)',
+              r_file.returncode == 2 and '[ERR]' in r_file.stderr)
+
+        # 4. serve_decision confirm page substitutes target path (no literal %s) and rejects javascript://
+        conf_html = sd._render_confirm('/tmp/ans.json', 'en')
+        check('serve_decision: confirm page renders actual path (no literal %s)',
+              '<p class="written">Saved to /tmp/ans.json</p>' in conf_html)
+        check('serve_decision: _is_web_url rejects javascript://',
+              not sd._is_web_url('javascript://alert(1)') and sd._is_web_url('https://example.com'))
+
+        # 5. gen_function_spec & annotate_image argparse [ERR]+JSON + positive clamped SVG
+        r_gfs = subprocess.run([sys.executable, '-B', str(SCRIPTS / 'gen_function_spec.py')],
+                               capture_output=True, text=True, encoding='utf-8', errors='replace')
+        check('gen_function_spec: argparse failure uses [ERR]+JSON (exit 2)',
+              r_gfs.returncode == 2 and '[ERR]' in r_gfs.stderr)
+        r_ann = subprocess.run([sys.executable, '-B', str(SCRIPTS / 'annotate_image.py')],
+                               capture_output=True, text=True, encoding='utf-8', errors='replace')
+        check('annotate_image: argparse failure uses [ERR]+JSON (exit 2)',
+              r_ann.returncode == 2 and '[ERR]' in r_ann.stderr)
+
+        # 6. audit_sections ignores headings inside fenced code blocks
+        md_f = tmp / 'fence.md'
+        md_f.write_text('# Title\n\n## Real Section\n\n```markdown\n## Fake Inside Fence\n```\n', encoding='utf-8')
+        r_aud = subprocess.run([sys.executable, '-B', str(SCRIPTS / 'audit_sections.py'), '--file', str(md_f)],
+                               capture_output=True, text=True, encoding='utf-8', errors='replace')
+        sec_names = [s['name'] for s in json.loads(r_aud.stdout).get('sections', [])] if r_aud.returncode == 0 else []
+        check('audit_sections: ignores ## headings inside fenced code blocks',
+              'Real Section' in sec_names and 'Fake Inside Fence' not in sec_names, str(sec_names))
+
+        # 7. sweep_ui rejects zero/negative viewport
+        r_sw = subprocess.run([sys.executable, '-B', str(SCRIPTS / 'sweep_ui.py'),
+                               '--url', 'http://127.0.0.1:8000', '--viewport', '0x-100'],
+                              capture_output=True, text=True, encoding='utf-8', errors='replace')
+        check('sweep_ui: rejects zero or negative --viewport (exit 2)',
+              r_sw.returncode == 2 and '[ERR]' in r_sw.stderr)
 
 
 def main():
@@ -2616,6 +3988,7 @@ def main():
     server_guard_check()
     self_exit_check()
     annotate_checks()
+    console_rule_checks()
     gen_spec_checks()
     validate_artifact_checks()
     audit_fix_checks()
@@ -2627,6 +4000,8 @@ def main():
     gen_verify_checks()
     prelaunch_checks()
     error_contract_checks()
+    hardening_checks()
+    audit_wave_regression_checks()
     if LIVE:
         live_checks(html)
     print('---')

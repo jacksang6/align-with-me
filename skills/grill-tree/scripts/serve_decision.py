@@ -13,8 +13,9 @@ Mode A1 - batch server (--spec, one page = one round, several decision cards):
     Spec shape: {"title", "round", "lang", "topic", "alignment",
     "questions": [{"qid", "title", "context", "evidence", "prob_label",
     "options": [{"label", "image", "url", "delta", "why", "example",
-    "pros", "cons", "recommended", "probability"}]}]}; every option field
-    except "label" is optional, 2-3 options per card. Serves one UTF-8
+    "pros", "cons", "criteria", "recommended", "probability"}]}]}; every
+    option field except "label" is optional; a rendered or wireframe style card carries
+    exactly 3 options (a degraded or intake card 2-3). Serves one UTF-8
     stepper page; ONE Submit posts the whole batch.
 
 Mode A2 - single-card server (simple legacy mode):
@@ -28,6 +29,9 @@ Mode B - watcher (fallback only when the server task cannot be watched):
 On a valid POST /answer: the answers file is written atomically (utf-8),
 the browser gets a confirmation page, then the server prints
 "[OK] answers ready: <path>" plus the file content to stdout and exits 0.
+At startup it also prints "[INFO] self-monitor: ...": the server itself is
+the monitor - its exit-on-submit wakes the orchestrating session (watcher
+mode stays a fallback for hosts that cannot watch background tasks).
 
 Fatal errors print one "[ERR] <title>" line, then a JSON object, to
 stderr. stdout/stderr are UTF-8; status markers are ASCII only
@@ -99,6 +103,35 @@ def _emit_error(error_type, title, detail, suggested_fix, errors=None):
     return 2
 
 
+def _json_for_script(obj, **kwargs):
+    """Serialize JSON safe for embedding inside an HTML <script> block."""
+    return (json.dumps(obj, **kwargs)
+            .replace('</', '<\\/')
+            .replace('\u2028', '\\u2028')
+            .replace('\u2029', '\\u2029'))
+
+
+def _allowed_images(spec_data):
+    """Return the set of resolved image paths declared in spec_data."""
+    allowed = set()
+    for q in (spec_data or {}).get('questions') or []:
+        for opt in q.get('options') or []:
+            img = opt.get('image')
+            if img:
+                try:
+                    allowed.add(Path(img).resolve())
+                except OSError:
+                    pass
+        for res in q.get('resources') or []:
+            img = res.get('image')
+            if img:
+                try:
+                    allowed.add(Path(img).resolve())
+                except OSError:
+                    pass
+    return allowed
+
+
 def _esc(text):
     """Minimal HTML attribute/text escaping for page fragments."""
     return (str(text).replace('&', '&amp;').replace('<', '&lt;')
@@ -112,7 +145,8 @@ def _answers_path(round_no):
 def _is_web_url(url):
     """A web URL goes to an external artifact server the console cannot
     inject into; relative urls are served from /static/ and can."""
-    return '://' in str(url).lower()
+    low = str(url).strip().lower()
+    return low.startswith(('http://', 'https://'))
 
 
 def _parse_options(raw):
@@ -157,8 +191,9 @@ def _render_alignment(topic, rows, lang='en'):
     question asked so far in this round, with its decision or Pending."""
     if not rows:
         return ''
-    heading = ('<h3 class="aligntitle">%s %s</h3>'
-               % (_esc(topic), _t(lang, 'design_tree'))
+    heading = ('<h3 class="aligntitle">%s %s %s</h3>'
+               % (_icon('branch', 'ic ic-sm'), _esc(topic),
+                  _t(lang, 'design_tree'))
                if topic else '')
     body = []
     for row in rows:
@@ -228,9 +263,9 @@ def _load_spec(path_str, static_root=None):
     round_no = data.get('round')
     if round_no is not None and (isinstance(round_no, bool)
                                  or not isinstance(round_no, int)
-                                 or round_no < 1):
-        bad(['round'], 'type', 'spec "round" must be a positive integer',
-            'set "round" to a positive integer, or omit it')
+                                 or round_no < 0):
+        bad(['round'], 'type', 'spec "round" must be a non-negative integer',
+            'set "round" to 0 (the resource round), 1, 2, ..., or omit it')
         round_no = None
     questions = data.get('questions')
     if not isinstance(questions, list) or not questions:
@@ -285,23 +320,53 @@ def _load_spec(path_str, static_root=None):
         options = question.get('options')
         if not isinstance(options, list) or len(options) < 2:
             bad(qloc + ['options'], 'missing',
-                'question %r needs at least 2 options (expected 2-3 per '
-                'card)' % qid,
-                'add 2-3 option objects to "options"')
+                'question %r needs at least 2 options (a rendered or '
+                'wireframe style card needs exactly 3, a degraded or intake '
+                'card 2-3)' % qid,
+                'add option objects to "options" (exactly 3 on a rendered '
+                'or wireframe card)')
             continue
         # Evidence mode decides the gate: rendered (default, capture + live
         # url both required, boxes on any screenshot), wireframe (S1
         # skeleton variants, image or url, boxes optional - the wireframe
-        # self-annotates), degraded (declared, badged).
+        # self-annotates), degraded (declared, badged), intake (round 0,
+        # the resource round: plain answers, no per-option evidence;
+        # the user's own files ride the card-level "resources" list).
         evidence = question.get('evidence', 'rendered')
         if not isinstance(evidence, str) or evidence not in ('rendered',
                                                              'wireframe',
-                                                             'degraded'):
+                                                             'degraded',
+                                                             'intake'):
             bad(qloc + ['evidence'], 'type',
                 'question %r field "evidence" must be "rendered", '
-                '"wireframe" or "degraded"' % qid,
-                'set "evidence" to "rendered", "wireframe" or "degraded"')
+                '"wireframe", "degraded" or "intake"' % qid,
+                'set "evidence" to "rendered", "wireframe", "degraded" '
+                'or "intake"')
             evidence = 'rendered'
+        if evidence == 'intake' and round_no not in (None, 0):
+            bad(qloc + ['evidence'], 'value',
+                'question %r uses "intake" evidence in round %d: intake '
+                'cards (plain answers, no per-option evidence) belong to '
+                'round 0' % (qid, round_no),
+                'set "round" to 0, or give each option rendered, wireframe '
+                'or degraded evidence')
+        if evidence in ('degraded', 'intake') and len(options) > 3:
+            bad(qloc + ['options'], 'value',
+                'question %r (%s) has %d options; provide 2-3 options' % (qid, evidence, len(options)),
+                'keep 2-3 authored options (the write-in is added by the page)')
+        if evidence in ('rendered', 'wireframe') and len(options) != 3:
+            # A style decision is a choice between three authored, visibly
+            # different options (the write-in is renderer-added and does not
+            # count). One or two options turn the card into approving a guess.
+            bad(qloc + ['options'], 'value',
+                'question %r is a %s style decision with %d option(s): a '
+                'style decision carries exactly 3 authored options, visibly '
+                'different from each other, so the user picks between real '
+                'alternatives instead of approving one guess'
+                % (qid, evidence, len(options)),
+                'give the card exactly 3 option objects (each with its own '
+                'capture and boxes), or declare "evidence": "degraded" for a '
+                'structural comparison')
         norm_opts = []
         for oidx, option in enumerate(options):
             oloc = qloc + ['options', oidx]
@@ -365,13 +430,17 @@ def _load_spec(path_str, static_root=None):
                         'annotation kind %r' % (qid, oidx, bidx, bkind),
                         'set "kind" to box, move, icon or color')
                     continue
-                blabel = box.get('label', '')
-                if not isinstance(blabel, str):
-                    bad(bloc + ['label'], 'type',
-                        'question %r option #%d box #%d field "label" must '
-                        'be a string' % (qid, oidx, bidx),
-                        'set box "label" to a string or omit it')
-                    blabel = ''
+                blabel = box.get('label')
+                if not isinstance(blabel, str) or not blabel.strip():
+                    bad(bloc + ['label'], 'missing',
+                        'question %r option #%d box #%d needs a non-empty '
+                        'string "label": a red frame without a remark does '
+                        'not tell the user which part to decide'
+                        % (qid, oidx, bidx),
+                        'set box "label" to a short remark naming the part '
+                        'the user decides (for example "title bar: pick the '
+                        'spacing")')
+                    continue
 
                 def _pixel(obj, keys, why):
                     """Collect integer image pixels; report, never raise."""
@@ -551,7 +620,7 @@ def _load_spec(path_str, static_root=None):
                             '--static-root: %s' % (qid, oidx, page_path),
                             'point "url" at a file that exists under '
                             '--static-root')
-            for key in ('pros', 'cons'):
+            for key in ('pros', 'cons', 'criteria'):
                 value = option.get(key, [])
                 if isinstance(value, str):
                     value = [value]
@@ -648,10 +717,157 @@ def _load_spec(path_str, static_root=None):
                 'question %r field "prob_label" must be a string' % qid,
                 'set "prob_label" to a string or omit it')
             prob_label = ''
+        # Round 0 resource list (intake mode only): what the session will
+        # lean on, shown above the options so the user confirms it before
+        # any question rests on it. An entry carries a label and optionally
+        # a note, an image (a file location, resolved like an option
+        # image), a web url (a plain link, never probed at launch: a link
+        # the console cannot reach must not stop round 0) and original
+        # (true tags the entry as the user's own file).
+        res_title = question.get('resources_title', '')
+        if not isinstance(res_title, str):
+            bad(qloc + ['resources_title'], 'type',
+                'question %r field "resources_title" must be a string' % qid,
+                'set "resources_title" to the heading text, or omit it')
+            res_title = ''
+        res_icon = question.get('resources_icon', 'folder')
+        if not isinstance(res_icon, str) or res_icon not in _ICONS:
+            bad(qloc + ['resources_icon'], 'value',
+                'question %r field "resources_icon" must be a console icon '
+                'name (%s)' % (qid, ', '.join(sorted(_ICONS))),
+                'set "resources_icon" to one of those names, or omit it '
+                '(default: folder)')
+            res_icon = 'folder'
+        resources = []
+        raw_res = question.get('resources', [])
+        if not isinstance(raw_res, list):
+            bad(qloc + ['resources'], 'type',
+                'question %r field "resources" must be an array' % qid,
+                'set "resources" to an array of {label, note, image, url, '
+                'original} objects')
+            raw_res = []
+        elif raw_res and evidence != 'intake':
+            bad(qloc + ['resources'], 'value',
+                'question %r carries "resources" but its evidence mode is '
+                '%r: the resource list belongs to the round 0 card'
+                % (qid, evidence),
+                'set "evidence" to "intake" or drop "resources"')
+            raw_res = []
+        for ridx, res in enumerate(raw_res):
+            rloc = qloc + ['resources', ridx]
+            if not isinstance(res, dict):
+                bad(rloc, 'type',
+                    'question %r resource #%d is not a JSON object'
+                    % (qid, ridx),
+                    'make resources[%d] an object with a "label"' % ridx)
+                continue
+            rlabel = res.get('label')
+            if not isinstance(rlabel, str) or not rlabel.strip():
+                bad(rloc + ['label'], 'missing',
+                    'question %r resource #%d needs a non-empty string '
+                    '"label"' % (qid, ridx),
+                    'set "label" to the resource name shown on the card')
+                continue
+            rnote = res.get('note', '')
+            if isinstance(rnote, list) and all(isinstance(i, str)
+                                               for i in rnote):
+                rnote = '\n'.join(rnote)
+            elif not isinstance(rnote, str):
+                bad(rloc + ['note'], 'type',
+                    'question %r resource #%d field "note" must be a '
+                    'string or an array of strings' % (qid, ridx),
+                    'set "note" to a string')
+                rnote = ''
+            rimage = res.get('image', '')
+            if not isinstance(rimage, str):
+                bad(rloc + ['image'], 'type',
+                    'question %r resource #%d field "image" must be a '
+                    'string' % (qid, ridx),
+                    'set "image" to a file location')
+                rimage = ''
+            elif rimage and '://' in rimage.lower():
+                bad(rloc + ['image'], 'web_route',
+                    'question %r resource #%d image takes a file location '
+                    'on disk, not a web URL: %s (an http link belongs in '
+                    '"url")' % (qid, ridx, rimage),
+                    'move the http link to "url" and put a file path in '
+                    '"image"')
+                rimage = ''
+            elif rimage:
+                rpath = Path(rimage)
+                if not rpath.is_absolute():
+                    rpath = (spec_dir / rpath).resolve()
+                rimage = str(rpath)
+                if rpath.suffix.lower() not in IMAGE_TYPES:
+                    bad(rloc + ['image'], 'value',
+                        'question %r resource #%d image type %s is not '
+                        'served (png, jpg, jpeg, gif, webp, bmp, svg)'
+                        % (qid, ridx, rpath.suffix or '(none)'),
+                        'convert the file to png or jpg')
+                elif not rpath.is_file():
+                    bad(rloc + ['image'], 'not_found',
+                        'question %r resource #%d image not found: %s '
+                        '(image is a file location, absolute or relative '
+                        'to the spec file)' % (qid, ridx, rimage),
+                        'point "image" at an existing file')
+            rurl = res.get('url', '')
+            if not isinstance(rurl, str):
+                bad(rloc + ['url'], 'type',
+                    'question %r resource #%d field "url" must be a string'
+                    % (qid, ridx),
+                    'set "url" to an http(s) link')
+                rurl = ''
+            elif rurl and not _is_web_url(rurl):
+                bad(rloc + ['url'], 'value',
+                    'question %r resource #%d "url" must be an http(s) '
+                    'link: %s (a file path belongs in "note")'
+                    % (qid, ridx, rurl),
+                    'set "url" to an http(s) link or move the path to '
+                    '"note"')
+                rurl = ''
+            original = res.get('original', False)
+            if not isinstance(original, bool):
+                bad(rloc + ['original'], 'type',
+                    'question %r resource #%d field "original" must be '
+                    'true or false' % (qid, ridx),
+                    'set "original" to true or false')
+                original = False
+            rtag = res.get('tag', '')
+            if not isinstance(rtag, str):
+                bad(rloc + ['tag'], 'type',
+                    'question %r resource #%d field "tag" must be a string'
+                    % (qid, ridx),
+                    'set "tag" to a short status word, or omit it')
+                rtag = ''
+            rtag_icon = res.get('tag_icon', '')
+            if not isinstance(rtag_icon, str) or (rtag_icon
+                                                  and rtag_icon not in _ICONS):
+                bad(rloc + ['tag_icon'], 'value',
+                    'question %r resource #%d field "tag_icon" must be a '
+                    'console icon name (%s)'
+                    % (qid, ridx, ', '.join(sorted(_ICONS))),
+                    'set "tag_icon" to one of those names')
+                rtag_icon = ''
+            elif rtag and not rtag_icon:
+                # Icon rule: every status tag carries its icon. A tag with
+                # one and a tag without one on the same card is the exact
+                # inconsistency the page must never ship.
+                bad(rloc + ['tag_icon'], 'missing',
+                    'question %r resource #%d has a tag %r but no '
+                    '"tag_icon": every status tag carries an icon'
+                    % (qid, ridx, rtag),
+                    'set "tag_icon" to a console icon name (for example '
+                    '"lock" for a must-have, "check" for confirmed)')
+            resources.append({'label': rlabel, 'note': rnote,
+                              'image': rimage, 'url': rurl,
+                              'original': original, 'tag': rtag, 'tag_icon': rtag_icon})
         normalized.append({'qid': qid, 'title': qtitle, 'context': context,
                            'options': norm_opts, 'prob_label': prob_label,
-                           'evidence': evidence})
+                           'evidence': evidence, 'resources': resources,
+                           'resources_title': res_title,
+                           'resources_icon': res_icon})
     alignment = []
+    seen_align_qids = set()
     card_qids = {q['qid'] for q in normalized}
     rows = data.get('alignment', [])
     if not isinstance(rows, list):
@@ -681,12 +897,19 @@ def _load_spec(path_str, static_root=None):
                     'page' % ridx,
                     'set "qid" to one of the page qids, or omit it')
                 qid = None
+            elif qid in seen_align_qids:
+                bad(rloc + ['qid'], 'duplicate',
+                    'alignment row #%d duplicates qid %r' % (ridx, qid),
+                    'link each card qid in alignment at most once')
+                qid = None
             elif decision is not None:
                 bad(rloc + ['decision'], 'conflict',
                     'alignment row #%d is linked to a card, so its '
                     '"decision" must be null: the page fills it in' % ridx,
                     'set "decision" to null for linked rows')
                 decision = None
+            else:
+                seen_align_qids.add(qid)
         alignment.append({'seq': str(row.get('seq', 'Q%d' % (ridx + 1))),
                           'question': row['question'], 'decision': decision,
                           'qid': qid})
@@ -700,10 +923,16 @@ def _load_spec(path_str, static_root=None):
         bad(['lang'], 'type', 'spec "lang" must be a non-empty string',
             'set "lang" to a language code like en or zh')
         lang = 'en'
+    annotate = data.get('annotate', True)
+    if not isinstance(annotate, bool):
+        bad(['annotate'], 'type', 'spec "annotate" must be a boolean',
+            'set "annotate" to true or false (default true)')
+        annotate = True
     if issues:
         fatal('%d spec issue(s)' % len(issues))
     return {'title': title, 'round': round_no, 'questions': normalized,
-            'lang': lang, 'alignment': alignment, 'topic': topic}
+            'lang': lang, 'alignment': alignment, 'topic': topic,
+            'annotate': annotate}
 
 
 # Inline SVG icon set (Lucide-style line icons, one consistent stroke
@@ -735,7 +964,18 @@ _ICONS = {
     'clip': ('<rect width="8" height="4" x="8" y="2" rx="1"/>'
              '<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6'
              'a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/>'),
+    'branch': ('<line x1="6" x2="6" y1="3" y2="15"/>'
+               '<circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/>'
+               '<path d="M18 9a9 9 0 0 1-9 9"/>'),
     'box': '<rect x="4" y="5" width="16" height="14" rx="2"/>',
+    'lock': ('<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/>'
+             '<path d="M7 11V7a5 5 0 0 1 10 0v4"/>'),
+    'folder': ('<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1'
+               '-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 '
+               '2 2Z"/>'),
+    'chev_l': '<path d="m15 18-6-6 6-6"/>',
+    'chev_r': '<path d="m9 18 6-6-6-6"/>',
+    'x': '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
     'eraser': ('<path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0'
                'l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/>'
                '<path d="M22 21H7"/><path d="m5 11 9 9"/>'),
@@ -794,7 +1034,10 @@ _CHROME = {
         'example_lead': 'Example:',
         'pros_lead': 'Pros:',
         'cons_lead': 'Cons:',
+        'criteria_lead': ('Success criteria (choosing this option '
+                          'confirms them too):'),
         'open_tab': 'View and annotate in the interactive interface',
+        'open_shot': 'Annotate this screenshot',
         'next_card': 'Next card',
         'review_answers': 'Review answers',
         'own_label': 'None of these - write my own answer',
@@ -813,9 +1056,7 @@ _CHROME = {
         'fmt_live_card': 'Card %d of %d',
         'fmt_live_review': 'Review: %d of %d answers decided',
         'fmt_attached': '%d attached image(s)',
-        'fmt_write_missing': 'Write your own answer for: %s (the box inside '
-                             'the last option - the note field is not the '
-                             'answer)',
+        'fmt_write_missing': 'Write your own answer for: %s (use the text box inside the last option)',
         'fmt_answer_missing': 'Answer every card before submitting. '
                               'Missing: %s',
         'paste_image_err': 'Paste an image (png / jpg / gif / webp)',
@@ -827,6 +1068,10 @@ _CHROME = {
         'next_card_aria': 'Next card or review',
         'option_image_alt': 'Option image',
         'click_enlarge': 'Click to enlarge',
+        'res_head': 'Resources',
+        'res_original': 'Baseline - your original',
+        'res_image_alt': 'Resource image',
+        'res_open': 'Open in a new tab',
         'evbadge': 'Structural comparison - not rendered evidence; '
                    'backfill rules apply',
         'confirm_title': 'Submitted successfully',
@@ -844,42 +1089,46 @@ _CHROME = {
                           'button to retry.',
         'internal_guidance': 'Nothing was written. Check the server console '
                              'output.',
-        'subtitle_single': 'Pick one option, add a note, then submit; the '
-                           'page confirms and closes by itself.',
-        'note_head': 'Note',
-        'note_placeholder': 'Reasons, constraints, concerns (optional)',
+        'subtitle_single': 'Pick one option, then submit; the page confirms '
+                           'and closes by itself.',
         'select_first': 'Select an option first',
         'attachments': 'Attachments',
         'links_hint': 'If the browser blocks file:// links, copy the path '
                       'and open it in File Explorer.',
         'no_options': '(no --options provided)',
         'fmt_ann_count': '%d annotations',
-        'ann_toggle': 'Annotate',
         'ann_undo': 'Undo',
         'ann_redo': 'Redo',
-        'ann_stop': 'Annotating - click to stop',
-        'ann_save': 'Save and replace',
-        'ann_save_title': 'Capture this annotated page, replace the '
-                          "option's evidence, ride the answer",
-        'ann_return': 'Back to console',
-        'ann_return_title': 'Close this tab without saving; back to the '
-                            'console',
-        'fmt_ai_count': '%d AI marks',
-        'ai_clear': 'Clear AI marks',
-        'ai_restore': 'Restore AI',
-        'ai_remove': 'Remove AI mark',
+        'ann_mode_mark': 'Annotate',
+        'ann_mode_mark_title': 'Draw boxes and arrows on the page',
+        'ann_mode_try': 'Try',
+        'ann_mode_try_title': 'Use the page normally: click, scroll, type',
+        'ann_bar': 'Annotation tools',
+        'ann_drag': 'Drag to move the toolbar',
+        'ann_collapse': 'Collapse the toolbar',
+        'ann_expand': 'Open the toolbar',
+        'ann_save': 'Save and return',
+        'ann_save_title': 'Save the marks and go back to the console: the '
+                          "capture replaces the option's evidence, the "
+                          'caption notes ride the answer',
+        'ann_return': 'Back without saving',
+        'ann_return_title': 'Close this tab without saving the marks; back '
+                            'to the console',
         'tool_box': 'Box',
         'tool_arrow': 'Arrow',
         'tool_eraser': 'Eraser',
-        'proto_gen': 'Generate prototype',
-        'proto_gen_title': 'Cannot say the change in words? Save the marks '
-                           'and ask for a generated prototype of this '
-                           'option',
-        'proto_requested': 'prototype requested',
-        'proto_badge': 'Prototype requested - click to move to the next '
-                       'question',
+        'proto_gen': 'Unsure? Give me a few ways',
+        'proto_gen_title': 'Cannot say the change in words? Save the mar'
+                           'ks and ask for 3 different ways to change th'
+                           'e marked area of this option',
+        'proto_requested': 'alternatives requested',
+        'proto_badge': 'Alternatives requested - click to move to th'
+                       'e next question',
         'ann_capture_fail': 'Page capture failed: notes sent without the '
                             'image',
+        'fmt_capture_fail_reason': 'Page capture failed at: %s - the tab '
+                                   'stays open; retry Save, or Back to '
+                                   'console',
         'fmt_ann_save_fail': 'Saving the server record failed: %s',
         'saved_badge': 'Your annotation is saved',
         'badge_next_card': 'Click for the next card',
@@ -929,7 +1178,10 @@ _CHROME = {
         'example_lead': '\u4f8b\u5982:',
         'pros_lead': '\u4f18\u70b9:',
         'cons_lead': '\u7f3a\u70b9:',
+        'criteria_lead': ('\u6210\u529f\u6807\u51c6\uff08\u9009\u5b83\u5373\u540c'
+                          '\u65f6\u786e\u8ba4\uff09:'),
         'open_tab': '\u5728\u53ef\u4ea4\u4e92\u754c\u9762\u67e5\u770b\u5e76\u6279\u6ce8',
+        'open_shot': '\u5728\u622a\u56fe\u4e0a\u6279\u6ce8',
         'next_card': '\u4e0b\u4e00\u5361',
         'review_answers': '\u590d\u67e5\u7b54\u6848',
         'own_label': '\u90fd\u4e0d\u9009\u2014\u2014\u81ea\u5df1\u5199'
@@ -955,11 +1207,7 @@ _CHROME = {
         'fmt_live_review': '\u590d\u67e5\uff1a%d / %d \u9879\u5df2\u51b3'
                            '\u5b9a',
         'fmt_attached': '\u9644 %d \u5f20\u622a\u56fe',
-        'fmt_write_missing': '\u8bf7\u4e3a\u8fd9\u4e9b\u5361\u5199\u51fa'
-                             '\u81ea\u5199\u7b54\u6848\uff1a%s\uff08'
-                             '\u6700\u540e\u4e00\u4e2a\u9009\u9879\u91cc'
-                             '\u7684\u8f93\u5165\u6846\u2014\u2014\u5907'
-                             '\u6ce8\u680f\u4e0d\u662f\u7b54\u6848\uff09',
+        'fmt_write_missing': '\u8bf7\u4e3a\u8fd9\u4e9b\u5361\u5199\u51fa\u81ea\u5199\u7b54\u6848\uff1a%s\uff08\u8bf7\u5728\u6700\u540e\u4e00\u4e2a\u9009\u9879\u7684\u8f93\u5165\u6846\u4e2d\u586b\u5199\uff09',
         'fmt_answer_missing': '\u8fd8\u6709\u5361\u6ca1\u4f5c\u7b54\uff0c'
                               '\u4e0d\u80fd\u63d0\u4ea4\uff1a%s',
         'paste_image_err': '\u8bf7\u7c98\u8d34\u56fe\u7247\uff08png / '
@@ -974,6 +1222,10 @@ _CHROME = {
         'next_card_aria': '\u4e0b\u4e00\u5361\u6216\u590d\u67e5',
         'option_image_alt': '\u9009\u9879\u622a\u56fe',
         'click_enlarge': '\u70b9\u51fb\u653e\u5927',
+        'res_head': '\u8d44\u6e90',
+        'res_original': '\u57fa\u7ebf\uff08\u4f60\u63d0\u4f9b\u7684\u539f\u4ef6\uff09',
+        'res_image_alt': '\u8d44\u6e90\u56fe\u7247',
+        'res_open': '\u5728\u65b0\u6807\u7b7e\u9875\u6253\u5f00',
         'evbadge': '\u7ed3\u6784\u5bf9\u6bd4\u2014\u2014\u975e\u6e32\u67d3'
                    '\u8bc1\u636e\uff1b\u9002\u7528\u56de\u586b\u89c4\u5219',
         'confirm_title': '\u63d0\u4ea4\u6210\u529f',
@@ -998,13 +1250,10 @@ _CHROME = {
         'internal_guidance': '\u4ec0\u4e48\u90fd\u6ca1\u5199\u5165\u3002'
                              '\u67e5\u770b\u670d\u52a1\u5668\u7684\u63a7'
                              '\u5236\u53f0\u8f93\u51fa\u3002',
-        'subtitle_single': '\u9009\u4e00\u4e2a\u9009\u9879\u3001\u586b'
-                           '\u4e00\u53e5\u5907\u6ce8\uff0c\u7136\u540e'
-                           '\u63d0\u4ea4\uff1b\u9875\u9762\u4f1a\u81ea'
-                           '\u884c\u786e\u8ba4\u5e76\u5173\u95ed\u3002',
-        'note_head': '\u5907\u6ce8',
-        'note_placeholder': '\u7406\u7531\u3001\u7ea6\u675f\u3001\u987e'
-                            '\u8651\uff08\u53ef\u9009\uff09',
+        'subtitle_single': '\u9009\u4e00\u4e2a\u9009\u9879\uff0c'
+                           '\u7136\u540e\u63d0\u4ea4\uff1b\u9875'
+                           '\u9762\u4f1a\u81ea\u884c\u786e\u8ba4'
+                           '\u5e76\u5173\u95ed\u3002',
         'select_first': '\u8bf7\u5148\u9009\u4e00\u4e2a\u9009\u9879',
         'attachments': '\u9644\u4ef6',
         'links_hint': '\u5982\u679c\u6d4f\u89c8\u5668\u62e6\u4e0b file:// '
@@ -1013,37 +1262,43 @@ _CHROME = {
                       '\u5f00\u3002',
         'no_options': '\uff08\u672a\u63d0\u4f9b --options\uff09',
         'fmt_ann_count': '%d \u6761\u6807\u6ce8',
-        'ann_toggle': '\u5907\u6ce8',
         'ann_undo': '\u64a4\u9500',
         'ann_redo': '\u6062\u590d',
-        'ann_stop': '\u5907\u6ce8\u4e2d\u2014\u2014\u70b9\u51fb\u505c'
-                    '\u6b62',
-        'ann_save': '\u4fdd\u5b58\u5e76\u66ff\u6362',
-        'ann_save_title': '\u622a\u56fe\u4e0e\u5907\u6ce8\u66ff\u6362\u8be5'
-                          '\u9009\u9879\u8bc1\u636e\uff0c\u968f\u7b54'
-                          '\u6848\u53d1\u9001',
-        'ann_return': '\u8fd4\u56de\u51b3\u7b56\u53f0',
-        'ann_return_title': '\u4e0d\u4fdd\u5b58\uff0c\u5173\u95ed\u6b64'
-                            '\u9875\u56de\u5230\u51b3\u7b56\u53f0',
-        'fmt_ai_count': 'AI \u6807\u6ce8 %d \u5904',
-        'ai_clear': '\u6e05\u9664\u5168\u90e8 AI',
-        'ai_restore': '\u6062\u590d AI',
-        'ai_remove': '\u79fb\u9664 AI \u6807\u6ce8',
+        'ann_mode_mark': '\u6807\u6ce8',
+        'ann_mode_mark_title': '\u5728\u9875\u9762\u4e0a\u753b\u6846\u548c\u7bad\u5934',
+        'ann_mode_try': '\u8bd5\u7528',
+        'ann_mode_try_title': '\u50cf\u5e73\u65f6\u4e00\u6837\u64cd\u4f5c\u9875\u9762\uff1a\u70b9\u51fb\u3001\u6eda\u52a8\u3001\u8f93\u5165',
+        'ann_bar': '\u6807\u6ce8\u5de5\u5177',
+        'ann_drag': '\u62d6\u52a8\u53ef\u79fb\u52a8\u5de5\u5177\u6761',
+        'ann_collapse': '\u6536\u8d77\u5de5\u5177\u6761',
+        'ann_expand': '\u5c55\u5f00\u5de5\u5177\u6761',
+        'ann_save': '\u4fdd\u5b58\u5e76\u8fd4\u56de',
+        'ann_save_title': '\u4fdd\u5b58\u6807\u6ce8\u5e76\u56de\u5230\u51b3\u7b56\u53f0\uff1a\u622a\u56fe\u66ff\u6362\u8be5\u9009\u9879\u7684\u8bc1\u636e\uff0c\u6807\u6ce8\u6587\u5b57\u968f\u7b54\u6848\u53d1\u9001',
+        'ann_return': '\u76f4\u63a5\u8fd4\u56de',
+        'ann_return_title': '\u4e0d\u4fdd\u5b58\u6807\u6ce8\uff0c\u5173\u95ed\u6b64\u9875\u56de\u5230\u51b3\u7b56\u53f0',
         'tool_box': '\u6846',
         'tool_arrow': '\u7bad\u5934',
         'tool_eraser': '\u6a61\u76ae\u64e6',
-        'proto_gen': '\u751f\u6210\u539f\u578b',
-        'proto_gen_title': '\u8bf4\u4e0d\u6e05\u8981\u6539\u6210\u4ec0\u4e48'
-                           '\uff1f\u4fdd\u5b58\u6279\u6ce8\uff0c\u8bf7 AI '
-                           '\u4e3a\u8be5\u9009\u9879\u751f\u6210\u4e00\u4e2a'
-                           '\u539f\u578b',
-        'proto_requested': '\u5df2\u8bf7\u6c42\u539f\u578b',
-        'proto_badge': '\u5df2\u8bf7\u6c42\u751f\u6210\u539f\u578b\u00b7'
-                       '\u70b9\u51fb\u8fdb\u5165\u4e0b\u4e00\u4e2a\u95ee'
-                       '\u9898',
+        'proto_gen': '\u8bf4\u4e0d\u6e05\uff0c\u7ed9\u6211'
+                     '\u51e0\u4e2a\u6539\u6cd5',
+        'proto_gen_title': '\u8bf4\u4e0d\u6e05\u8981\u6539\u6210'
+                           '\u4ec0\u4e48\uff1f\u4fdd\u5b58\u6279'
+                           '\u6ce8\uff0c\u8bf7 AI \u53ea\u9488'
+                           '\u5bf9\u6846\u51fa\u7684\u8303\u56f4'
+                           '\u7ed9 3 \u4e2a\u4e0d\u540c\u7684'
+                           '\u6539\u6cd5',
+        'proto_requested': '\u5df2\u8bf7\u6c42\u6539\u6cd5',
+        'proto_badge': '\u5df2\u8bf7\u6c42\u51e0\u4e2a\u6539'
+                       '\u6cd5\xb7\u70b9\u51fb\u8fdb\u5165'
+                       '\u4e0b\u4e00\u4e2a\u95ee\u9898',
         'ann_capture_fail': '\u9875\u9762\u622a\u56fe\u5931\u8d25\uff1a'
                             '\u5df2\u6539\u4e3a\u53ea\u53d1\u9001\u5907'
                             '\u6ce8',
+        'fmt_capture_fail_reason': '\u9875\u9762\u622a\u56fe\u5931\u8d25'
+                                   '\uff0c\u5361\u5728\uff1a%s - \u9875'
+                                   '\u9762\u672a\u5173\u95ed\uff0c\u53ef'
+                                   '\u91cd\u8bd5\u4fdd\u5b58\u6216\u8fd4'
+                                   '\u56de\u51b3\u7b56\u53f0',
         'fmt_ann_save_fail': '\u4fdd\u5b58\u670d\u52a1\u7aef\u8bb0\u5f55'
                              '\u5931\u8d25\uff1a%s',
         'saved_badge': '\u5df2\u7ecf\u4fdd\u5b58\u4f60\u7684\u6279\u6ce8',
@@ -1082,38 +1337,32 @@ def _t(lang, key):
 # disabled globally under prefers-reduced-motion via the media query at the
 # end of this stylesheet.
 _CSS = """
+/* Palette "Azure x Highlighter" (light theme only): cool blue = structure
+   and what is settled, warm honey yellow = what is waiting on the user. */
 :root { color-scheme: light;
-  --card: #fff;
-  --accent: #3167ff; --ai: #8751f5; --border: #d4e3f6;
-  --text: #0f172a; --soft: #475569; --faint: #64748b;
-  --ok: #16a34a; --okbg: #dcfce7;
-  --icon-size-sm: 12px; --icon-size-m: 15px; --icon-size-lg: 20px; --icon-size-btn: 14px;
+  --icon-size-sm: 12px; --icon-size-m: 16px; --icon-size-lg: 20px; --icon-size-btn: 16px;
   --icon-stroke: 2px;
-  --icon-dim: var(--ws-palette-fg-muted, #64748b);
+  --icon-dim: var(--ws-palette-fg-muted, #5B6B82);
   --icon-soft: var(--ws-palette-fg-muted, #475569);
-  --icon-accent: var(--ws-palette-primary, #3167ff);
+  --icon-accent: var(--ws-palette-primary, #1F6BFF);
   --icon-ai: var(--ai);
-  /* palette tokens (console-confirmed, round 3): ink / line /
-     tint / accent; near shades merged (delta RGB <= 5) */
-  --ink-strong: #173d79; --ink-head: #334155; --ink-link: #2563eb;
-  --ink-kicker: #4f5890; --ink-sub: #234568; --ink-brand: #2553a2;
-  --ink-ai: #7740d0; --ink-ok: #166534; --ink-warn: #92400e;
-  --ink-err: #b91c1c; --ink-mute: #94a3b8; --ink-label: #1f4e79;
-  --line-strong: #b9d2f3; --line: #d4e4fb; --line-soft: #e2e8f0;
-  --line-mute: #cbd5e1; --line-err: #fca5a5; --line-ai: #e0ccff;
-  --tint-blue: #eef4fd; --tint-blue-chip: #e8f0ff;
-  --tint-blue-deep: #edf5ff; --tint-ai: #efe5ff; --tint-gray: #f1f5f9;
-  --tint-err: #fef2f2; --tint-warn: #fef3c7; --tint-radio: #e9eef6;
-  --accent-grad: #4d7bff; --accent-grad-hover: #3d6ef5;
-  --accent-hover-text: #2559d6; --accent-light: #5b86ff;
-  --accent-ring: #dfeaff; --accent-border-hover: #94b7ff; }
+  --canvas: #F1F6FF; --card: #FFFFFF; --paper: #FFF8E4; --ink: #18202F; --honey: #FFC53D; --honey-hover: #F5B300; --amber: #CF7C00;
+  --accent: #1F6BFF; --accent-grad: #1F6BFF; --accent-grad-hover: #1558D9; --accent-hover-text: #1451C7;
+  --accent-light: #4D8DFF; --accent-ring: #CFE0FF; --accent-border-hover: #8DB4FF;
+  --ink-link: #1A5FE3; --ink-brand: #1451C7; --ink-label: #1A3F8F;
+  --text: #18202F; --ink-head: #18202F; --ink-strong: #1F2937; --ink-sub: #334155; --soft: #475569;
+  --faint: #5B6B82; --ink-kicker: #566680; --ink-mute: #7F8DA3;
+  --border: #DCE7FA; --line: #DCE7FA; --line-strong: #C4D5F2; --line-soft: #E8EFFC; --line-mute: #D3E0F7;
+  --tint-blue: #EEF4FF; --tint-blue-chip: #DDE9FF; --tint-blue-deep: #E6EFFF; --tint-gray: #F5F8FE; --tint-radio: #E8EEFB;
+  --gold: #FFC53D; --ink-gold: #7A4A00; --tint-gold: #FFF4D6; --line-gold: #F2DC9B;
+  --tint-warn: #FFF4D6; --ink-warn: #7A4A00;
+  --ok: #12A150; --okbg: #E1F6EA; --ink-ok: #0B7A3A;
+  --ai: #0A8FDC; --ink-ai: #0B6FAE; --tint-ai: #E5F4FD; --line-ai: #B9DEF5;
+  --ink-err: #C42B31; --tint-err: #FFF0F0; --line-err: #F7BFC1; }
 * { box-sizing: border-box; }
 body { font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
        font-size: 13.5px; line-height: 1.5; color: var(--text); margin: 0;
-       background: radial-gradient(ellipse at 8% 0%, var(--tint-blue) 0, transparent 42%),
-                   radial-gradient(ellipse at 96% 4%, #f0e8ff 0, transparent 42%),
-                   linear-gradient(135deg, #f6fbff, #f3f6fd 55%, #f9f7ff);
-       background-attachment: fixed; }
+       background: #fff; }
 body > header { background: #fff; border-bottom: 1px solid var(--line);
                 box-shadow: 0 2px 15px rgba(60, 107, 202, .06);
                 padding: 14px 24px; }
@@ -1141,26 +1390,27 @@ h2 { margin: 0 0 10px; font-size: 14px; color: var(--ink-head); }
 .dq { display: flex; gap: 12px; align-items: center;
       background: none;
       color: var(--ink-strong); border: 1px solid var(--line);
-      border-left: 4px solid var(--accent); border-radius: 10px;
+      border-radius: 10px;
       padding: 14px 18px; margin: 0 0 16px; }
 .qmark { width: 38px; height: 38px; border-radius: 12px;
-         background: linear-gradient(135deg, var(--accent), var(--accent-light)); color: #fff;
+         background: var(--accent); color: #fff;
          display: grid; place-items: center; font-size: 20px; flex: none;
-         box-shadow: 0 4px 12px rgba(49, 103, 255, .22); }
+         box-shadow: none; }
 .kicker { font-size: 11px; color: var(--ink-kicker); font-weight: 700;
           letter-spacing: .05em; text-transform: uppercase; }
 .card h2 { margin: 3px 0 0; font-size: 20px; line-height: 1.45;
            letter-spacing: -0.015em; color: var(--ink-strong); font-weight: 700; }
 .exp { background: transparent; border: 0; border-radius: 0;
        box-shadow: none; padding: 0; margin: 0 0 14px; }
-.exphead, .opshead { display: flex; align-items: center; gap: 5px;
+.exphead, .opshead { display: flex; align-items: center; gap: 4px;
                      font-size: 13px; font-weight: 700; color: var(--ink-head); }
-.exphead { margin: 0 0 6px; }
+.exphead { margin: 0 0 10px;  display: flex; align-items: center; gap: 4px; }
 .opshead { margin: 0 0 10px; }
 .bl { display: block; position: relative; padding-left: 18px;
       font-size: 13px; line-height: 1.8; color: var(--soft); }
-.bl::before { content: "\\2022"; position: absolute; left: 6px;
-              color: var(--ink-mute); }
+.bl::before { content: ""; position: absolute; left: 7px; top: .85em;
+              width: 4px; height: 4px; border-radius: 50%;
+              background: var(--ink-mute); }
 .olist { display: flex; flex-direction: column; gap: 10px; }
 .opt { display: block; margin: 0; cursor: pointer; position: relative; }
 .opt input[type=radio] { position: absolute; opacity: 0;
@@ -1179,7 +1429,11 @@ h2 { margin: 0 0 10px; font-size: 14px; color: var(--ink-head); }
           display: grid; place-items: center; color: #fff; font-size: 12px;
           font-weight: 700; line-height: 1;
           transition: background .18s, border-color .18s; }
-.oradio::after { content: "\\2713"; opacity: 0; }
+.oradio::after { content: ""; width: 12px; height: 12px; opacity: 0;
+                 background: #fff;
+                 -webkit-mask: var(--tick) center / contain no-repeat;
+                 mask: var(--tick) center / contain no-repeat;
+                 --tick: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'><path d='M20 6 9 17l-5-5'/></svg>"); }
 .opt input:checked + .optcard .oradio { border-color: var(--accent);
           background: var(--accent); }
 .opt input:checked + .optcard .oradio::after { opacity: 1; }
@@ -1192,15 +1446,15 @@ svg.ic { width: var(--icon-size-m); height: var(--icon-size-m);
           fill: none; stroke: currentColor;
           stroke-width: var(--icon-stroke); stroke-linecap: round;
           stroke-linejoin: round;
-          vertical-align: -2px; margin-right: 6px; flex: none; }
+          vertical-align: -2px; margin-right: 0; flex: none; }
 svg.ic-lg { width: var(--icon-size-lg); height: var(--icon-size-lg);
             margin-right: 0; }
 svg.ic-sm { width: var(--icon-size-sm); height: var(--icon-size-sm);
-            vertical-align: -1px; margin-right: 4px; }
+            vertical-align: -1px; margin-right: 0; }
 svg.ic-xs { width: 11px; height: 11px; vertical-align: -1px;
-            margin-right: 3px; }
+            margin-right: 0; }
 .linkrow { display: flex; justify-content: flex-end; margin: 10px 0 0; }
-.openlink { display: inline-flex; align-items: center; gap: 5px;
+.openlink { display: inline-flex; align-items: center; gap: 4px;
            margin: 10px 0 0; color: var(--ink-link); font-weight: 700;
            font-size: 12.5px; text-decoration: none;
            border: 1px solid var(--line); border-radius: 8px;
@@ -1217,7 +1471,7 @@ svg.ic-xs { width: 11px; height: 11px; vertical-align: -1px;
            height: 24px; border-radius: 50%; background: #d92d20; color: #fff;
            font-size: 13px; font-weight: 700; display: grid;
            place-items: center; padding: 0 5px; }
-.shotlabel { position: absolute; top: 100%; left: -3px; margin-top: 5px;
+.shotlabel { position: absolute; top: 100%; left: -3px; margin-top: 0;
              white-space: nowrap; background: #d92d20; color: #fff;
              font-size: 12px; font-weight: 700; border-radius: 6px;
              padding: 2px 8px; }
@@ -1229,8 +1483,8 @@ svg.ic-xs { width: 11px; height: 11px; vertical-align: -1px;
         border-radius: 99px; padding: 1px 9px; margin-right: 2px; }
 .problegend { font-size: 11px; color: var(--faint); font-weight: 700;
               margin-left: 8px; letter-spacing: .02em; }
-.rec { display: inline-block; background: var(--tint-ai); color: var(--ink-ai);
-       border: 1px solid var(--line-ai); font-size: 11px; font-weight: 700;
+.rec { display: inline-block; background: var(--tint-gold); color: var(--ink-gold);
+       border: 1px solid var(--line-gold); font-size: 11px; font-weight: 700;
        letter-spacing: .4px; border-radius: 99px; padding: 2px 10px; }
 .why { display: block; color: var(--soft); font-size: 13px;
        margin: 0; }
@@ -1244,7 +1498,7 @@ textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .owntext:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .opt input:checked + .optcard .owntext { border-color: var(--accent);
            box-shadow: 0 0 0 2px var(--accent-ring); }
-.pastezone { display: flex; align-items: center; gap: 8px; margin-top: 8px;
+.pastezone { display: flex; align-items: center; gap: 4px; margin-top: 8px;
              border: 1.5px dashed var(--line-mute); border-radius: 8px;
              padding: 9px 12px; font-size: 13px; color: var(--muted, #6b7280);
              cursor: pointer; }
@@ -1259,19 +1513,20 @@ textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
              background: #fff; color: var(--ink-head); cursor: pointer;
              font-size: 13px; line-height: 1; display: grid;
              place-items: center; padding: 0; }
+.pastex svg.ic { width: 12px; height: 12px; }
 section.actions { display: flex; align-items: center; gap: 14px;
                   background: var(--tint-gray); border: 1px solid var(--line);
                   border-radius: 12px; }
-button { display: inline-flex; align-items: center; gap: 7px;
-         background: linear-gradient(135deg, var(--accent), var(--accent-grad)); color: #fff;
-         border: 0; border-radius: 99px;
+button { display: inline-flex; align-items: center; gap: 4px;
+         background: var(--accent); color: #fff;
+         border: 0; border-radius: 8px;
          padding: 10px 24px; font: inherit; font-weight: 700; cursor: pointer;
          min-height: 40px; letter-spacing: .01em;
-         box-shadow: 0 6px 16px -6px rgba(49, 103, 255, .45);
+         box-shadow: none;
          transition: background .18s, transform .18s, box-shadow .18s; }
-button:hover { background: linear-gradient(135deg, var(--accent-hover-text), var(--accent-grad-hover));
-               transform: translateY(-1px);
-               box-shadow: 0 8px 20px -6px rgba(49, 103, 255, .5); }
+button:hover { background: var(--accent-grad-hover);
+               transform: none;
+               box-shadow: none; }
 button:active { transform: translateY(0); }
 button:disabled { opacity: .4; cursor: default; }
 button svg.ic { margin-right: 0; width: var(--icon-size-btn); height: var(--icon-size-btn); }
@@ -1293,7 +1548,7 @@ body.stepper > header { position: sticky; top: 0; z-index: 10; flex: none; }
         background: var(--line-mute); transition: background .25s ease;
         cursor: pointer; }
 .pseg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.pseg.on { background: linear-gradient(90deg, var(--accent), var(--ai)); }
+.pseg.on { background: var(--accent); }
 .pbaltip { position: absolute; bottom: 14px; transform: translateX(-50%);
            background: #111827; color: #fff; border-radius: 8px;
            padding: 5px 10px; font-size: 12px; white-space: nowrap;
@@ -1309,20 +1564,15 @@ body.stepper > header { position: sticky; top: 0; z-index: 10; flex: none; }
           color: var(--ink-strong); letter-spacing: .04em; }
 .kpirow { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;
           margin: 12px auto 18px; width: 100%; }
-.kpi { text-align: left; border: 1px solid var(--line); border-top: 3px solid
-       var(--kc, var(--accent)); border-radius: 10px; padding: 4px 14px;
+.kpi { text-align: left; border: 1px solid var(--line); border-radius: 10px; padding: 4px 14px;
        height: 52px; box-sizing: border-box;
        background: var(--card); cursor: pointer; font: inherit;
-       transition: background .15s, border-color .15s, box-shadow .22s,
+       transition: background .15s, border-color .15s;
                    transform .15s; }
-.kpi:hover { background: var(--tint-blue); transform: translateY(-1px);
-             box-shadow: 0 4px 14px rgba(15, 23, 42, .10); }
+.kpi:hover { background: var(--tint-gray); }
 .kpi small { display: block; color: var(--faint); font-size: 11px;
              line-height: 1.2; text-transform: uppercase; letter-spacing: .05em; }
-.kpi b { font-size: 22px; line-height: 1.15; color: var(--kc, var(--accent)); }
-.kpi[data-kpi="total"] { --kc: var(--accent); }
-.kpi[data-kpi="decided"] { --kc: var(--ok); }
-.kpi[data-kpi="pend"] { --kc: #d97706; }
+.kpi b { font-size: 22px; line-height: 1.15; color: var(--ink-head); }
 body.stepper main { flex: 1; display: flex;
                     flex-direction: column; margin: 12px auto 0;
                     padding-bottom: 52px; }
@@ -1372,7 +1622,7 @@ body.stepper main { flex: 1; display: flex;
 /* Green saved-annotation badge beside the picked option (the palette's ok
    family - loud "saved, click to continue"): the save lands on this card,
    never auto-advances, and the badge is the explicit way forward. */
-.savebadge { display: inline-flex; align-items: center; gap: 6px;
+.savebadge { display: inline-flex; align-items: center; gap: 4px;
              margin-left: 8px; min-height: 0;
              background: var(--okbg); color: var(--ink-ok);
              border: 1.5px solid var(--ok); border-radius: 99px;
@@ -1387,13 +1637,13 @@ body.stepper main { flex: 1; display: flex;
 @keyframes savebadge-in { from { opacity: 0; transform: scale(.92); }
                           to { opacity: 1; transform: none; } }
 .protochip { display: inline-flex; align-items: center;
-             margin-left: 8px; background: #eef2ff; color: #4338ca;
-             border: 1.5px solid #a5b4fc; border-radius: 99px;
+             margin-left: 8px; background: var(--tint-blue-chip); color: var(--accent-hover-text);
+             border: 1px solid var(--line); border-radius: 99px;
              padding: 3px 10px; font-size: 12px; font-weight: 700; }
 .bl b { color: var(--ink-label); }
 .dqask { margin: 8px 0 0; font-size: 16px; color: var(--ink-strong);
          font-weight: 700; line-height: 1.55;
-         background: none; border-left: 3px solid var(--accent);
+         background: none; border-left: 2px solid var(--line-strong);
          border-radius: 0 8px 8px 0; padding: 8px 12px; }
 .dqask b { color: var(--ink-link); }
 .bl-example { background: var(--tint-gray); border: 1px solid var(--line-soft);
@@ -1424,6 +1674,21 @@ body.stepper main { flex: 1; display: flex;
            border: 1px solid var(--line-mute); background: var(--tint-warn);
            color: var(--ink-warn); font-weight: 700; font-size: 12.5px;
            border-radius: 10px; padding: 9px 14px; margin: 0 0 14px; }
+.reshead { display: flex; align-items: center; gap: 8px; font-weight: 700;
+           font-size: 13px; color: var(--ink-head); margin: 0 0 10px; }
+.reslist { list-style: none; margin: 0 0 16px; padding: 0; display: grid;
+           gap: 10px; }
+.res { display: grid; gap: 6px; border: 1px solid var(--line);
+       border-radius: 12px; background: var(--tint-gray);
+       padding: 12px 14px; }
+.restitle { display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+            font-size: 14px; }
+.restag { display: inline-flex; align-items: center; gap: 6px;
+          background: var(--tint-blue-chip); color: var(--ink-brand);
+          font-size: 12px; font-weight: 700; border-radius: 999px;
+          padding: 2px 10px; }
+.resnote { color: var(--soft); font-size: 13px; }
+.res .optimg { max-height: 240px; }
 .lightbox { position: fixed; inset: 0; z-index: 30;
             background: rgba(15, 23, 42, .55); display: grid;
             place-items: center; padding: 32px; cursor: zoom-out; }
@@ -1449,7 +1714,8 @@ body.stepper main { flex: 1; display: flex;
               transition: border-radius .2s; }
 .alignwrap:hover .alignstrip, .alignwrap:focus-within .alignstrip {
   border-radius: 10px 10px 0 0; border-bottom: 0; }
-.alignstrip .aligntitle { margin: 0; font-size: 13px;
+.alignstrip .aligntitle { margin: 0; font-size: 13px; display: inline-flex;
+                          align-items: center; gap: 4px;
                           color: var(--ink-strong); font-weight: 700;
                           text-transform: capitalize; }
 .alignhint { color: var(--faint); font-size: 11px; margin-left: auto; }
@@ -1473,6 +1739,74 @@ body.stepper main { flex: 1; display: flex;
         border-radius: 99px; padding: 1px 9px; margin-right: 4px; }
 .chip.ok { background: var(--okbg); color: var(--ink-ok); }
 .chip.pend { background: var(--tint-warn); color: var(--ink-warn); }
+/* ===== Skin: palette "Azure x Highlighter" + icon rule (tokens live in :root) ===== */
+/* ---- surfaces: crisp white cards on a light azure canvas, one soft blue-tinted lift ---- */
+body { background: var(--canvas) !important; }
+body > header { background: var(--card) !important; border-bottom: 1px solid var(--line) !important;
+                box-shadow: 0 1px 2px rgba(20, 40, 90, .04) !important; }
+section:not(.alignwrap) { background: var(--card) !important; border: 1px solid var(--line) !important; border-radius: 14px !important;
+          box-shadow: 0 1px 2px rgba(20, 40, 90, .05), 0 10px 24px -14px rgba(31, 107, 255, .28) !important; }
+.alignwrap { background: none !important; border: 0 !important; box-shadow: none !important; }
+section.actions { background: var(--tint-blue) !important; box-shadow: none !important; }
+.chead { background: var(--card) !important; border-bottom: 1px solid var(--line) !important; border-radius: 13px 13px 0 0; }
+.qcard.active .chead { background: var(--paper) !important; border-bottom: 1px solid var(--line-gold) !important; }
+.keysbar { background: rgba(255, 255, 255, .92) !important; border-top: 1px solid var(--line) !important; }
+.keysbar .k { background: var(--tint-gray) !important; border-color: var(--line-strong) !important; }
+.pbaltip { background: var(--ink) !important; }
+
+/* ---- progress: reached = settled (cool blue), current = waiting on you (warm yellow) ---- */
+.pseg { background: var(--line-mute); }
+.pseg.on { background: var(--accent) !important; }
+.pseg.here { background: var(--honey) !important; }
+
+/* ---- the question is the warm thing on every card: yellow mark + highlighter swipe, white plate ---- */
+.dq { background: var(--card) !important; border: 1px solid var(--line-gold) !important; border-radius: 12px !important; }
+.qmark { background: var(--honey) !important; color: var(--ink) !important; width: 34px !important; height: 34px !important; border-radius: 10px !important; }
+.kicker { display: block; margin-bottom: 4px; color: var(--ink-gold) !important; }
+.card h2 { display: inline; background-image: linear-gradient(transparent 64%, rgba(255, 197, 61, .55) 64%);
+           -webkit-box-decoration-break: clone; box-decoration-break: clone; padding: 0 2px; }
+.dqask { border-left: 3px solid var(--honey) !important; }
+.dqask b { color: var(--ink-gold) !important; }
+
+/* ---- options: recessed until chosen, then lifted with a blue outline ---- */
+.optcard { background: var(--tint-gray) !important; border: 1px solid var(--line) !important; border-radius: 12px !important; }
+.opt:hover .optcard { border-color: var(--accent-border-hover) !important; background: #fff !important; }
+.opt input:checked + .optcard { background: #fff !important; border-color: var(--accent) !important;
+                                box-shadow: 0 0 0 3px var(--accent-ring) !important; }
+.rec { background: var(--honey) !important; color: #2B1F05 !important; border: 0 !important; letter-spacing: 0 !important; }
+.prob { background: var(--card) !important; border-color: var(--line) !important; }
+.evbadge { background: var(--tint-gold) !important; border-color: var(--line-gold) !important; color: var(--ink-gold) !important; }
+.evbadge svg.ic { color: var(--ink-gold); }
+.chip.ok { background: var(--okbg); color: var(--ink-ok); }
+.chip.pend { background: var(--tint-gold); color: var(--ink-gold); }
+.qid { background: var(--tint-blue-chip); color: var(--ink-brand); }
+
+/* ---- KPI tiles: blue = total, green = decided, amber = pending ---- */
+#kpi-decided .kic { color: var(--ok); }
+#kpi-pend .kic { color: var(--amber); }
+
+/* ---- the final submit is the last thing waiting on you: yellow, like the question ---- */
+button#submit { background: var(--honey) !important; color: #2B1F05 !important; border: 0 !important; box-shadow: none !important; font-weight: 700; }
+button#submit:hover { background: var(--honey-hover) !important; }
+
+/* ---- tabular numerals where numbers line up ---- */
+.pcount, .kpi b, .prob, .qid { font-variant-numeric: tabular-nums; }
+
+/* ---- ICON RULE (the one place that sets icon sizes and gaps): two sizes (16 / 12),
+        one gap per size (8 / 6), always left of the text, svg only ---- */
+svg.ic { width: 16px !important; height: 16px !important; vertical-align: 0 !important; }
+.chip svg.ic, .rec svg.ic, .restag svg.ic, .savebadge svg.ic, .protochip svg.ic,
+.pastex svg.ic { width: 12px !important; height: 12px !important; }
+.exphead, .opshead, .reshead, .aligntitle, .ctype, .evbadge, .openlink, .pastezone, .rlink, .nextbtn, button, .kpi {
+  display: inline-flex; align-items: center; gap: 8px !important; }
+.exphead, .opshead, .reshead, .evbadge, .pastezone { display: flex; }
+.chip, .rec, .restag, .savebadge, .protochip { display: inline-flex !important; align-items: center; gap: 6px !important; }
+.kpi { display: grid !important; grid-template-columns: 16px 1fr; column-gap: 8px !important; row-gap: 0; align-items: center; text-align: left; }
+.kpi svg.kic { position: static !important; transform: none !important; grid-row: 1 / span 2; opacity: 1 !important; margin: 0 !important; }
+.kpi small { grid-column: 2; grid-row: 1; }
+.kpi b { grid-column: 2; grid-row: 2; }
+.problegend { margin-left: 8px; }
+.protochip.off { display: none !important; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important;
                            animation: none !important; }
@@ -1501,6 +1835,7 @@ const total = cards.length;
 let cur = 0;
 let advTimer = null;
 let suppressAdvanceOnce = false;  // a save-pick lands without auto-advance
+let restoring = false;  // a draft restore never moves focus or saves itself
 form.addEventListener('submit', onSubmit);
 
 function fail(msg) {
@@ -1665,6 +2000,7 @@ function show(k) {
     act.focus({ preventScroll: true });
   }
   window.scrollTo({ top: 0, behavior: motionOK() ? 'smooth' : 'auto' });
+  if (window.__grillDraftSave) { window.__grillDraftSave(); }
 }
 function advanceTarget(i) {
   // console-confirmed round 7: advance to the next UNDECIDED card; when
@@ -1689,7 +2025,7 @@ cards.forEach(function (card, i) {
     syncSaveBadges(i);
     if (ev.target.hasAttribute('data-own')) {
       const own = document.getElementById('own' + i);
-      if (own) {
+      if (own && !restoring) {
         own.focus({ preventScroll: true });
         own.scrollIntoView({ block: 'center',
                              behavior: motionOK() ? 'smooth' : 'auto' });
@@ -1813,6 +2149,10 @@ window.addEventListener('resize', function () {
 document.addEventListener('click', function (ev) {
   const img = ev.target.closest ? ev.target.closest('img[data-zoom]') : null;
   if (!img) { return; }
+  // The thumbnail sits inside an option label: without this the click would
+  // also PICK the option and auto-advance to the next card behind the open
+  // lightbox. Zooming only looks; picking stays an explicit click elsewhere.
+  ev.preventDefault();
   cancelAdvance();  // studying the diagram must not race the auto-advance
   const lb = document.createElement('div');
   lb.className = 'lightbox';
@@ -1832,7 +2172,6 @@ function renderReview() {
   box.innerHTML = '';
   for (let i = 0; i < total; i += 1) {
     const sel = document.querySelector('input[name="q' + i + '"]:checked');
-    const note = document.getElementById('note' + i);
     const row = document.createElement('div');
     row.className = 'rrow' + (sel ? '' : ' rmiss');
     const q = document.createElement('span');
@@ -1865,13 +2204,6 @@ function renderReview() {
       im.className = 'rnote';
       im.textContent = CHROME.fmt_attached.replace('%d', n);
       main.appendChild(im);
-    }
-    if (note && note.value) {
-      const n = document.createElement('span');
-      n.className = 'rnote';
-      n.textContent = note.value;
-      n.title = note.value;
-      main.appendChild(n);
     }
     row.appendChild(main);
     const edit = document.createElement('button');
@@ -2018,6 +2350,13 @@ const protoReqs = {};  // card index -> option index flagged for a prototype
 function syncSaveBadges(i) {
   var card = cards[i];
   if (!card) { return; }
+  // The "prototype requested" chip only shows while its option is the
+  // picked one: picking another option drops the request from the answer.
+  card.querySelectorAll('label.opt').forEach(function (l) {
+    var c = l.querySelector('.protochip');
+    var r = l.querySelector('input[type="radio"]');
+    if (c) { c.classList.toggle('off', !(r && r.checked)); }
+  });
   card.querySelectorAll('.savebadge').forEach(function (b) { b.remove(); });
   var cap = optCaptures[i];
   if (!cap) { return; }
@@ -2034,7 +2373,7 @@ function syncSaveBadges(i) {
     ? CHROME.badge_review : CHROME.badge_next_card;
   if (cap.proto) {
     // A prototype request lands like a save: same badge shape, its own
-    // message - the option asked for a generated prototype.
+    // message - the option asked for alternatives.
     badge.innerHTML = ICONS.circle_check + '<b>' + CHROME.proto_badge
       + '</b>';
   } else {
@@ -2054,6 +2393,7 @@ window.addEventListener('message', function (ev) {
   // capture (the old red evidence boxes go with it), pick that option
   // WITHOUT auto-advancing (the amber badge beside it is the way
   // forward), and hold the capture + notes for the submit.
+  if (ev.origin !== window.location.origin) { return; }  // own annotate tabs only
   var save = ev.data && ev.data.grillSave;
   if (!save || typeof save.q !== 'number' || typeof save.o !== 'number') {
     return;
@@ -2131,7 +2471,7 @@ function renderPasteList(i) {
     const x = document.createElement('button');
     x.type = 'button';
     x.className = 'pastex';
-    x.textContent = '\\u00d7';
+    x.innerHTML = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
     x.setAttribute('aria-label', CHROME.fmt_remove_img.replace('%s', im.name));
     x.addEventListener('click', function () {
       cardImages[i].splice(k, 1);
@@ -2141,6 +2481,7 @@ function renderPasteList(i) {
     chip.appendChild(x);
     host.appendChild(chip);
   });
+  if (window.__grillDraftSave) { window.__grillDraftSave(); }
 }
 function onSubmit(ev) {
   errbox.classList.add('hidden');
@@ -2151,7 +2492,6 @@ function onSubmit(ev) {
   for (let i = 0; i < QIDS.length; i += 1) {
     const sel = document.querySelector('input[name="q' + i + '"]:checked');
     if (!sel) { missing.push(QIDS[i]); continue; }
-    const noteEl = document.getElementById('note' + i);
     let choice = sel.value;
     let custom = false;
     if (sel.hasAttribute('data-own')) {
@@ -2164,7 +2504,7 @@ function onSubmit(ev) {
       if (!choice) { emptyOwn.push(QIDS[i]); continue; }
     }
     const entry = { qid: QIDS[i], choice: choice,
-                    note: noteEl ? noteEl.value : '', ts: now };
+                    note: '', ts: now };
     if (custom) { entry.custom = true; }
     if (cardImages[i].length > 0) { entry.images = cardImages[i]; }
     const radios = document.querySelectorAll('input[name="q' + i + '"]');
@@ -2182,7 +2522,7 @@ function onSubmit(ev) {
       }
     }
     // A prototype request rides the answer of the option it was asked
-    // for: the agent answers with a generated prototype round.
+    // for: the agent answers with a round of 3 alternatives.
     if (protoReqs[i] !== undefined && radios[protoReqs[i]] === sel) {
       entry.prototypeRequest = true;
     }
@@ -2215,6 +2555,114 @@ function onSubmit(ev) {
   // native form POST continues; the server replies with the
   // "Submitted successfully" page that counts down and closes the tab
 }
+// Draft: the answers survive an accidental refresh or tab close. The draft
+// lives in the browser, keyed by this server run (its session token rides a
+// meta tag), holds picks and write-ins reliably and annotated
+// captures and pasted images best effort (a full browser store drops them,
+// never the light fields). The confirmation page clears it, and a draft
+// from any other run is dropped on load.
+(function () {
+  var meta = document.querySelector('meta[name="grill-session"]');
+  var sid = meta ? meta.getAttribute('content') : '';
+  var store = null;
+  try { store = window.localStorage; } catch (e) { store = null; }
+  if (!sid || !store) { return; }
+  var PFX = 'grill-draft:';
+  var KEY = PFX + sid;
+  try {
+    Object.keys(store).forEach(function (k) {
+      if (k.indexOf(PFX) === 0 && k !== KEY) { store.removeItem(k); }
+    });
+  } catch (e) {}
+  function radiosOf(i) {
+    return document.querySelectorAll('input[name="q' + i + '"]');
+  }
+  function snapshot(heavy) {
+    var d = { v: 1, cur: cur, picks: {}, own: {}, protos: {} };
+    for (var i = 0; i < total; i += 1) {
+      var rs = radiosOf(i);
+      for (var k = 0; k < rs.length; k += 1) {
+        if (rs[k].checked) { d.picks[i] = k; }
+      }
+      var ow = document.getElementById('own' + i);
+      if (ow && ow.value) { d.own[i] = ow.value; }
+      if (protoReqs[i] !== undefined) { d.protos[i] = protoReqs[i]; }
+    }
+    if (heavy) { d.caps = optCaptures; d.imgs = cardImages; }
+    return d;
+  }
+  var timer = null;
+  function write() {
+    timer = null;
+    try { store.setItem(KEY, JSON.stringify(snapshot(true))); return; }
+    catch (e) {}
+    try { store.setItem(KEY, JSON.stringify(snapshot(false))); }
+    catch (e) {}
+  }
+  function saveSoon() {
+    if (restoring) { return; }
+    if (timer) { clearTimeout(timer); }
+    timer = setTimeout(write, 250);
+  }
+  var raw = null;
+  try { raw = store.getItem(KEY); } catch (e) { raw = null; }
+  var d = null;
+  if (raw) {
+    try { d = JSON.parse(raw); } catch (e) { d = null; }
+  }
+  if (d && d.v === 1) {
+    restoring = true;
+    try {
+      (d.imgs || []).forEach(function (list, i) {
+        if (i < total && Array.isArray(list)) {
+          cardImages[i] = list.slice(0, 4);
+          renderPasteList(i);
+        }
+      });
+      Object.keys(d.caps || {}).forEach(function (q) {
+        // replay the annotate page's own save message: same code path
+        window.dispatchEvent(new MessageEvent('message', {
+          data: { grillSave: d.caps[q] }, origin: window.location.origin }));
+      });
+      Object.keys(d.protos || {}).forEach(function (q) {
+        protoReqs[q] = d.protos[q];
+      });
+      Object.keys(d.picks || {}).forEach(function (q) {
+        var r = radiosOf(q)[d.picks[q]];
+        if (r) { r.checked = true; }
+      });
+      Object.keys(d.own || {}).forEach(function (q) {
+        var ow = document.getElementById('own' + q);
+        if (ow) {
+          ow.value = d.own[q];
+          ow.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      });
+      // One change event per answered card brings the cards, bar, KPIs and
+      // table in line (the browser may also have restored some radios).
+      for (var i2 = 0; i2 < total; i2 += 1) {
+        var on = document.querySelector('input[name="q' + i2 + '"]:checked');
+        if (on) {
+          suppressAdvanceOnce = true;
+          on.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      }
+    } finally {
+      restoring = false;
+      suppressAdvanceOnce = false;
+    }
+    cancelAdvance();
+    for (var i3 = 0; i3 < total; i3 += 1) { syncSaveBadges(i3); }
+    show(Math.max(0, Math.min(parseInt(d.cur, 10) || 0, total)));
+  }
+  window.__grillDraftSave = saveSoon;
+  document.addEventListener('change', saveSoon, true);
+  document.addEventListener('input', saveSoon, true);
+  window.addEventListener('pagehide', function () {
+    if (timer) { clearTimeout(timer); }
+    write();
+  });
+})();
 """
 
 # JS for the single-card legacy page (--options): same round-trip, one entry.
@@ -2232,7 +2680,7 @@ function onSubmit(ev) {
   if (!sel) { fail(CHROME.select_first); ev.preventDefault(); return; }
   document.getElementById('payload').value = JSON.stringify(
     [{ qid: QID, choice: sel.value,
-       note: document.getElementById('note').value, ts: Date.now() }]);
+       note: '', ts: Date.now() }]);
   // native form POST continues; the server replies with the confirmation page
 }
 """
@@ -2246,147 +2694,133 @@ function onSubmit(ev) {
 # the %(...)s substitution in _serve_static.
 _ANNOTATOR_ASSET = """
 <style>
-#grill-ann-toolbar { position: fixed; right: 16px; bottom: 16px; z-index: 2147483000;
-  display: flex; align-items: center; gap: 10px; background: #fff;
-  border: 1px solid #e5e7eb; border-radius: 12px; padding: 10px 14px;
-  box-shadow: 0 8px 30px rgba(15,23,42,.18); font: 13px/1.4 system-ui, sans-serif; }
-#grill-ann-toolbar button { border: 0; border-radius: 8px; padding: 8px 14px;
-  font: inherit; font-weight: 700; cursor: pointer; }
-/* The top tools bar buttons follow the console's button family: the icon
-   rides the m size class (15px), the button is a compact square, the real
-   disabled state dims, and keyboard focus stays visible. */
+/* Annotator page palette (literal values: the annotated page has no console tokens).
+   Amber/honey marks the user's own marks; the console's evidence boxes stay red. */
+#grill-ann-toolbar { position: fixed; left: 16px; bottom: 16px; z-index: 2147483000;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  box-sizing: border-box; background: #fff;
+  border: 1px solid #DCE7FA; border-radius: 12px; padding: 6px 10px;
+  box-shadow: 0 8px 30px rgba(20,40,90,.18); font: 13px/1.4 system-ui, sans-serif;
+  color: #18202F; max-width: calc(100vw - 32px); }
+body.grill-ann-min #grill-ann-toolbar { display: none; }
+/* Two groups (tools side, action side) wrap as units: one row when the window
+   is wide enough, two rows when it is not. */
+#grill-ann-toolbar .annrow { display: flex; flex-wrap: wrap; align-items: center;
+  gap: 8px; }
+#grill-ann-toolbar .annrow > * { flex: none; }
+#grill-ann-toolbar.two-rows .annhr-end { visibility: hidden; }
+#grill-ann-grip { display: inline-flex; color: #94A3B8; cursor: grab;
+  touch-action: none; padding: 4px 0; }
+#grill-ann-grip:active { cursor: grabbing; }
+#grill-ann-grip svg { width: 16px; height: 16px; }
+#grill-ann-modes { display: inline-flex; gap: 2px; padding: 3px;
+  background: #E8EFFC; border-radius: 9px; }
+#grill-ann-toolbar button { border: 0; border-radius: 8px; padding: 0;
+  font: inherit; font-weight: 700; cursor: pointer; display: inline-flex;
+  align-items: center; justify-content: center; gap: 8px;
+  /* The annotated page's own button rules (width, margin, height) stop here. */
+  margin: 0; width: auto; min-width: 0; max-width: none; height: auto; flex: none;
+  white-space: nowrap; }
+#grill-ann-toolbar button svg { width: 16px; height: 16px; flex: none; }
+#grill-ann-toolbar .mode { padding: 5px 10px; border-radius: 7px;
+  background: transparent; color: #334155; }
+#grill-ann-toolbar .mode.sel { background: #FFC53D; color: #18202F; }
+#grill-ann-count, #grill-ann-fabn { min-width: 18px; height: 18px; padding: 0 5px;
+  border-radius: 9px; background: #18202F; color: #fff;
+  font: 700 11px/18px system-ui, sans-serif; text-align: center; }
+#grill-ann-count[hidden], #grill-ann-fabn[hidden] { display: none; }
+#grill-ann-toolbar #grill-ann-save { padding: 7px 14px; white-space: nowrap; }
+#grill-ann-save { background: #1F6BFF; color: #fff; }
+#grill-ann-save:hover { background: #1558D9; }
+#grill-ann-save:disabled { opacity: .45; cursor: default; }
+#grill-ann-toolbar .ibtn { width: 32px; height: 32px; background: #E8EFFC;
+  color: #334155; }
+#grill-ann-toolbar .ibtn:hover { background: #DCE7FA; }
+/* The tools sit in the same pill; they dim and go inert in Try mode. */
 #grill-ann-toolbar-top button { border: 0; border-radius: 8px; padding: 0;
   width: 32px; height: 32px; display: inline-flex; align-items: center;
   justify-content: center; font: inherit; cursor: pointer; }
 #grill-ann-toolbar-top button:disabled { opacity: .35; cursor: default; }
 #grill-ann-toolbar button:focus-visible,
-#grill-ann-toolbar-top button:focus-visible { outline: 2px solid #6366f1;
+#grill-ann-toolbar-top button:focus-visible,
+#grill-ann-fab:focus-visible { outline: 2px solid #1F6BFF;
   outline-offset: 1px; }
-#grill-ann-toggle.off { background: #e5e7eb; color: #374151; }
-#grill-ann-toggle { background: #f59e0b; color: #fff; }
-#grill-ann-send { background: #111827; color: #fff; }
-#grill-ann-return { background: #e5e7eb; color: #374151; }
-#grill-ann-return:hover { background: #d1d5db; }
-#grill-ann-count { color: #6b7280; }
+#grill-ann-fab { position: fixed; left: 16px; bottom: 16px; z-index: 2147483000;
+  margin: 0; display: none; width: 44px; height: 44px; border: 0; border-radius: 50%%;
+  background: #FFC53D; color: #18202F; cursor: pointer; align-items: center;
+  justify-content: center; box-shadow: 0 8px 30px rgba(20,40,90,.25); }
+body.grill-ann-min #grill-ann-fab { display: inline-flex; }
+#grill-ann-fab svg { width: 16px; height: 16px; }
+#grill-ann-fab.has svg { display: none; }
+#grill-ann-fabn { background: transparent; color: #18202F; font-size: 16px; }
 body.grill-ann-on { cursor: crosshair; user-select: none; }
-.grill-ann-box { position: absolute; border: 2px dashed #b45309;
+.grill-ann-box { position: absolute; border: 2px dashed #CF7C00;
   border-radius: 6px; }
 .grill-ann-num { position: absolute; width: 22px; height: 22px; border-radius: 50%%;
-  background: #f59e0b; color: #fff; font: 700 12px/22px system-ui, sans-serif;
+  background: #FFC53D; color: #18202F; font: 700 12px/22px system-ui, sans-serif;
   text-align: center; top: -11px; left: -11px; pointer-events: none; }
 .grill-ann-cap { position: absolute; top: 100%%; margin-top: 4px; left: 0;
-  border: 1px solid #b45309; border-radius: 6px; padding: 3px 6px;
-  font: 12px/1.5 system-ui, sans-serif; color: #7c2d12; background: #fffbeb;
+  border: 1px solid #CF7C00; border-radius: 6px; padding: 3px 6px;
+  font: 12px/1.5 system-ui, sans-serif; color: #7A4A00; background: #FFF8E4;
   min-width: 140px; max-width: 480px; width: 260px;
   resize: both; overflow: auto; white-space: pre-wrap;
   box-sizing: border-box; }
 .grill-ann-x { position: absolute; top: -11px; right: -11px; width: 20px; height: 20px;
-  border-radius: 50%%; border: 1px solid #b45309; background: #fff; color: #b45309;
-  font: 700 12px/18px system-ui, sans-serif; text-align: center; cursor: pointer; }
-.tool-ic { width: 15px; height: 15px; display: block; fill: none;
+  border-radius: 50%%; border: 1px solid #CF7C00; background: #fff; color: #7A4A00;
+  cursor: pointer; padding: 0; display: grid; place-items: center; }
+.tool-ic { width: 16px; height: 16px; display: block; fill: none;
   stroke: currentColor; stroke-width: 2; stroke-linecap: round;
   stroke-linejoin: round; }
-/* The annotation tools live in their own bar at the top of the page,
-   shown only while Annotate is on: idle pages keep the full canvas
-   visible, and the tool buttons never cover page content. */
-#grill-ann-toolbar-top { position: fixed; top: 16px; left: 50%%;
-  transform: translateX(-50%%); z-index: 2147483000; display: none;
-  align-items: center; gap: 10px; background: #fff;
-  border: 1px solid #e5e7eb; border-radius: 12px; padding: 10px 14px;
-  box-shadow: 0 8px 30px rgba(15,23,42,.18); font: 13px/1.4 system-ui, sans-serif; }
+#grill-ann-toolbar-top { display: inline-flex; align-items: center; gap: 8px; }
 #grill-tool-group { display: inline-flex; gap: 6px; }
-body.grill-ann-on #grill-ann-toolbar-top { display: flex; }
+body:not(.grill-ann-on) #grill-ann-toolbar-top { opacity: .35; pointer-events: none; }
 /* A drawn box carries a corner resize grip while Annotate is on:
    dragging the grip resizes the box in place. */
 .grill-ann-grip { display: none; position: absolute; right: -6px;
-  bottom: -6px; width: 12px; height: 12px; background: #f59e0b;
+  bottom: -6px; width: 12px; height: 12px; background: #FFC53D;
   border: 2px solid #fff; border-radius: 3px; cursor: nwse-resize; }
 body.grill-ann-on .grill-ann-grip { display: block; }
-.tool { background: #e5e7eb; color: #374151; }
-.tool:hover { background: #d1d5db; }
-.tool.on { background: #f59e0b; color: #fff; }
+.tool { background: #E8EFFC; color: #334155; }
+.tool:hover { background: #DCE7FA; }
+.tool.on { background: #FFC53D; color: #18202F; }
 .grill-ann-arrow { position: absolute; overflow: visible;
   pointer-events: none; z-index: 2147482999; }
 .grill-ann-arrow line.hit { pointer-events: stroke; }
-.aihr { width: 1px; align-self: stretch; background: #e5e7eb; margin: 0 2px; }
-#grill-ai-clear, #grill-ai-restore { background: #fee2e2; color: #b91c1c; }
-#grill-ai-clear:hover, #grill-ai-restore:hover { background: #fecaca; }
-.grill-ai-box { position: absolute; border: 3px solid #d92d20; border-radius: 10px;
-  pointer-events: none; z-index: 2147482000; }
-.grill-ai-num { position: absolute; top: -11px; left: -11px; min-width: 22px;
-  height: 22px; border-radius: 50%%; background: #d92d20; color: #fff;
-  font: 700 12px/22px system-ui, sans-serif; text-align: center; }
-.grill-ai-label { position: absolute; top: 100%%; left: 0; margin-top: 4px;
-  background: #d92d20; color: #fff; font: 700 12px system-ui, sans-serif;
-  border-radius: 6px; padding: 2px 8px; white-space: nowrap; }
-.grill-ai-x { position: absolute; top: -11px; right: -11px; width: 20px; height: 20px;
-  border-radius: 50%%; border: 1px solid #d92d20; background: #fff; color: #d92d20;
-  font: 700 12px/18px system-ui, sans-serif; text-align: center; cursor: pointer;
-  pointer-events: auto; }
-/* Visual kinds: the move arrow, the suggested icon, the color swatches.
-   The mark data never reaches the user as a word or a bare code - the
-   page draws the thing itself. */
-.grill-ai-move { border: none; }
-.grill-ai-move svg { position: absolute; overflow: visible; pointer-events: none; }
-.grill-ai-icon { border: none; background: #fff; border-radius: 8px;
-  box-shadow: 0 2px 10px rgba(15,23,42,.3); display: flex;
-  align-items: center; justify-content: center; }
-.grill-ai-icon svg { width: 68%%; height: 68%%; stroke: #d92d20; fill: none;
-  stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.grill-ai-color { border: none; background: #fff; border-radius: 8px;
-  box-shadow: 0 2px 10px rgba(15,23,42,.3); display: flex;
-  align-items: flex-start; gap: 4px; padding: 5px 7px 4px; }
-.grill-ai-swcol { display: inline-flex; flex-direction: column;
-  align-items: center; gap: 1px; }
-.grill-ai-swatch { width: 20px; height: 20px; border-radius: 5px;
-  border: 1px solid rgba(15,23,42,.3); }
-.grill-ai-hex { color: #94a3b8; font: 400 10px/1.2 system-ui, sans-serif;
-  max-width: 64px; overflow: hidden; text-overflow: ellipsis;
+.annhr { width: 1px; align-self: stretch; background: #DCE7FA; margin: 0 2px; }
+#grill-ann-proto { background: #DDE9FF; color: #1451C7; }
+#grill-ann-proto:hover { background: #EEF4FF; }
+#grill-ann-toolbar #grill-ann-proto { width: auto; padding: 0 12px;
   white-space: nowrap; }
-.grill-ai-arrowmini { color: #475569; font: 700 13px/1 system-ui, sans-serif;
-  align-self: flex-start; margin-top: 8px; }
-#grill-ann-proto { background: #eef2ff; color: #4338ca; }
-#grill-ann-proto:hover { background: #e0e7ff; }
-/* The eraser must reach the AI marks: while it is the active tool the
-   marks take the pointer, and the marks' x buttons keep their own path. */
-.eraser-on .grill-ai-box { pointer-events: auto; cursor: crosshair; }
-.eraser-on .grill-ai-move svg { pointer-events: stroke; }
 </style>
-<div id="grill-ann-toolbar-top">
-  <span id="grill-tool-group">
-    <button type="button" id="grill-tool-box" class="tool on" title="%(tool_box)s" aria-label="%(tool_box)s">%(tool_box_ic)s</button>
-    <button type="button" id="grill-tool-arrow" class="tool" title="%(tool_arrow)s" aria-label="%(tool_arrow)s">%(tool_arrow_ic)s</button>
-    <button type="button" id="grill-tool-eraser" class="tool" title="%(tool_eraser)s" aria-label="%(tool_eraser)s">%(tool_eraser_ic)s</button>
+<div id="grill-ann-toolbar" role="toolbar" aria-label="%(bar_label)s">
+  <span class="annrow">
+  <span id="grill-ann-grip" title="%(drag_title)s" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="6" r="1.5"/><circle cx="15" cy="6" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="18" r="1.5"/><circle cx="15" cy="18" r="1.5"/></svg></span>
+  <span id="grill-ann-modes" role="group">
+    <button type="button" id="grill-ann-toggle" class="mode sel" aria-pressed="true" title="%(mode_mark_title)s"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><span>%(mode_mark)s</span><span id="grill-ann-count" hidden>0</span></button>
+    <button type="button" id="grill-ann-try" class="mode" aria-pressed="false" title="%(mode_try_title)s"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 4 7.07 17 2.51-7.39L21 11.07Z"/></svg><span>%(mode_try)s</span></button>
   </span>
-  <span class="aihr"></span>
-  <button type="button" id="grill-ann-undo" class="tool" title="%(undo_title)s" aria-label="%(undo_label)s">%(undo_ic)s</button>
-  <button type="button" id="grill-ann-redo" class="tool" title="%(redo_title)s" aria-label="%(redo_label)s">%(redo_ic)s</button>
-</div>
-<div id="grill-ann-toolbar">
-  <span id="grill-ai-group">
-    <span id="grill-ai-count">%(ai_count_init)s</span>
-    <button type="button" id="grill-ai-clear" title="%(ai_clear_t)s">%(ai_clear)s</button>
-    <button type="button" id="grill-ai-restore" title="%(ai_restore_t)s">%(ai_restore)s</button>
+  <span class="annhr"></span>
+  <span id="grill-ann-toolbar-top">
+    <span id="grill-tool-group">
+      <button type="button" id="grill-tool-box" class="tool on" title="%(tool_box)s" aria-label="%(tool_box)s">%(tool_box_ic)s</button>
+      <button type="button" id="grill-tool-arrow" class="tool" title="%(tool_arrow)s" aria-label="%(tool_arrow)s">%(tool_arrow_ic)s</button>
+      <button type="button" id="grill-tool-eraser" class="tool" title="%(tool_eraser)s" aria-label="%(tool_eraser)s">%(tool_eraser_ic)s</button>
+    </span>
+    <span class="annhr"></span>
+    <button type="button" id="grill-ann-undo" class="tool" title="%(undo_title)s" aria-label="%(undo_label)s">%(undo_ic)s</button>
+    <button type="button" id="grill-ann-redo" class="tool" title="%(redo_title)s" aria-label="%(redo_label)s">%(redo_ic)s</button>
   </span>
-  <span class="aihr"></span>
-  <span id="grill-ann-count">%(count_init)s</span>
-  <button type="button" id="grill-ann-toggle" class="off" title="%(toggle_title)s">
-    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-    %(toggle_label)s</button>
-  <button type="button" id="grill-ann-save" title="%(save_title)s">
-    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
-    %(save_label)s</button>
-  <button type="button" id="grill-ann-return" title="%(return_title)s">
-    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
-    %(return_label)s</button>
-  <button type="button" id="grill-ann-proto" title="%(proto_gen_title)s">
-    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 21 9-9"/><path d="M15 4V2"/><path d="M15 16v-2"/><path d="M8 9h2"/><path d="M20 9h2"/><path d="m17.8 11.8 1.2 1.2"/><path d="m17.8 6.2 1.2-1.2"/><path d="m12.2 6.2 1.2-1.2"/></svg>
-    %(proto_gen)s</button>
+  <span class="annhr annhr-end"></span>
+  </span>
+  <span class="annrow">
+  <button type="button" id="grill-ann-save" title="%(save_title)s"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><span>%(save_label)s</span></button>
+  <button type="button" id="grill-ann-return" class="ibtn" title="%(return_title)s" aria-label="%(return_label)s"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg></button>
+  <button type="button" id="grill-ann-proto" class="ibtn" title="%(proto_gen_title)s"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 21 9-9"/><path d="M15 4V2"/><path d="M15 16v-2"/><path d="M8 9h2"/><path d="M20 9h2"/><path d="m17.8 11.8 1.2 1.2"/><path d="m17.8 6.2 1.2-1.2"/><path d="m12.2 6.2 1.2-1.2"/></svg><span>%(proto_gen)s</span></button>
+  <button type="button" id="grill-ann-collapse" class="ibtn" title="%(collapse_title)s" aria-label="%(collapse_title)s"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+  </span>
 </div>
-<script>const ANN = %(ann)s;
-const AI = %(ai_boxes)s;
-var aiOriginal = (AI && AI.boxes) ? AI.boxes.slice() : [];
-var aiBoxes = aiOriginal.slice();</script>
+<button type="button" id="grill-ann-fab" title="%(expand_title)s" aria-label="%(expand_title)s"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><span id="grill-ann-fabn" hidden>0</span></button>
+<script>const ANN = %(ann)s;</script>
 <script>
 (function () {
   var on = false, boxes = [], arrows = [], drawing = null, seq = 0;
@@ -2399,6 +2833,22 @@ var aiBoxes = aiOriginal.slice();</script>
   var saveBtn = document.getElementById('grill-ann-save');
   var returnBtn = document.getElementById('grill-ann-return');
   var count = document.getElementById('grill-ann-count');
+  var tryBtn = document.getElementById('grill-ann-try');
+  var bar = document.getElementById('grill-ann-toolbar');
+  var annRows = bar.querySelectorAll('.annrow');
+  // The bar wraps into two rows when the window is too narrow for one; the
+  // divider that closes row one is then hidden. Only visibility changes, so
+  // the layout never depends on the class and the observer cannot loop.
+  function syncRows() {
+    var wrapped = annRows.length > 1 && annRows[1].getBoundingClientRect().top
+      > annRows[0].getBoundingClientRect().top + 8;
+    bar.classList.toggle('two-rows', wrapped);
+  }
+  syncRows();
+  window.addEventListener('resize', syncRows);
+  if (window.ResizeObserver) { new ResizeObserver(syncRows).observe(bar); }
+  var fab = document.getElementById('grill-ann-fab');
+  var fabn = document.getElementById('grill-ann-fabn');
   if (saveBtn && (cardIdx === null || optIdx === null)) {
     saveBtn.disabled = true;
     saveBtn.title = ANN.ann_unlinked;
@@ -2407,6 +2857,7 @@ var aiBoxes = aiOriginal.slice();</script>
     // The quiet exit: browsing without annotating still lands the user
     // back on the console - focus it, then close this script-opened tab.
     returnBtn.addEventListener('click', function () {
+      leaving = true;  // the user chose to discard: no prompt
       try { if (window.opener) { window.opener.focus(); } } catch (e) {}
       try {
         var nm = window.opener && window.opener.name;
@@ -2415,198 +2866,18 @@ var aiBoxes = aiOriginal.slice();</script>
       window.close();
     });
   }
-  // AI evidence boxes: the option's spec boxes ride along as a red layer
-  // (numbered + labelled), scaled to the page width. The user can erase
-  // one (the box's x), clear them all, or restore the original set; the
-  // remaining boxes are baked into the saved capture.
-  var aiGroup = document.getElementById('grill-ai-group');
-  var aiCount = document.getElementById('grill-ai-count');
-  function aiBadge(el, i, label) {
-    var num = document.createElement('span');
-    num.className = 'grill-ai-num';
-    num.textContent = String(i + 1);
-    el.appendChild(num);
-    if (label) {
-      var lab = document.createElement('span');
-      lab.className = 'grill-ai-label';
-      lab.textContent = label;
-      el.appendChild(lab);
-    }
-    var x = document.createElement('button');
-    x.type = 'button';
-    x.className = 'grill-ai-x';
-    x.textContent = '\\u00d7';
-    x.setAttribute('aria-label', ANN.ai_remove);
-    x.addEventListener('click', function (ev) {
-      ev.stopPropagation();
-      aiBoxes.splice(i, 1);
-      renderAi();
-      refreshAi();
-    });
-    el.appendChild(x);
-  }
-  function renderAi() {
-    document.querySelectorAll('.grill-ai-box').forEach(function (b) {
-      b.remove();
-    });
-    var sc = window.innerWidth / ((AI && AI.captureWidth) || 1000);
-    aiBoxes.forEach(function (b, i) {
-      var kind = b.kind || 'box';
-      if (kind === 'move') {
-        // Positional suggestion as a picture: a dashed arrow from the
-        // current spot to the target spot, badge on the "from" end,
-        // caption riding the midpoint.
-        var dx = (b.to.x - b.from.x) * sc;
-        var dy = (b.to.y - b.from.y) * sc;
-        var vx = Math.max(1, Math.abs(dx));
-        var vy = Math.max(1, Math.abs(dy));
-        var el = document.createElement('div');
-        el.className = 'grill-ai-box grill-ai-move';
-        el.setAttribute('data-idx', String(i));
-        el.style.left = b.from.x * sc + 'px';
-        el.style.top = b.from.y * sc + 'px';
-        el.style.width = '0px';
-        el.style.height = '0px';
-        var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        svg.setAttribute('width', String(vx));
-        svg.setAttribute('height', String(vy));
-        svg.setAttribute('viewBox',
-          Math.min(0, dx) + ' ' + Math.min(0, dy) + ' ' + vx + ' ' + vy);
-        svg.style.left = Math.min(0, dx) + 'px';
-        svg.style.top = Math.min(0, dy) + 'px';
-        var mid = 'grill-ai-arrow-' + i;
-        var defs = document.createElementNS('http://www.w3.org/2000/svg',
-                                            'defs');
-        defs.innerHTML = '<marker id="' + mid + '" viewBox="0 0 10 10" '
-          + 'refX="9" refY="5" markerWidth="7" markerHeight="7" '
-          + 'orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" '
-          + 'fill="#d92d20"/></marker>';
-        svg.appendChild(defs);
-        var ln = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-        ln.setAttribute('x1', '0');
-        ln.setAttribute('y1', '0');
-        ln.setAttribute('x2', String(dx));
-        ln.setAttribute('y2', String(dy));
-        ln.setAttribute('stroke', '#d92d20');
-        ln.setAttribute('stroke-width', '2.5');
-        ln.setAttribute('stroke-dasharray', '7 5');
-        ln.setAttribute('marker-end', 'url(#' + mid + ')');
-        svg.appendChild(ln);
-        var dot = document.createElementNS('http://www.w3.org/2000/svg',
-                                           'circle');
-        dot.setAttribute('cx', '0');
-        dot.setAttribute('cy', '0');
-        dot.setAttribute('r', '4.5');
-        dot.setAttribute('fill', '#fff');
-        dot.setAttribute('stroke', '#d92d20');
-        dot.setAttribute('stroke-width', '2');
-        svg.appendChild(dot);
-        el.appendChild(svg);
-        if (b.label) {
-          var ml = document.createElement('span');
-          ml.className = 'grill-ai-label';
-          ml.style.left = (dx / 2) + 'px';
-          ml.style.top = (dy / 2) + 'px';
-          ml.style.transform = 'translate(-50%%, -50%%)';
-          ml.style.marginTop = '0';
-          ml.textContent = b.label;
-          el.appendChild(ml);
-        }
-        aiBadge(el, i, null);
-        document.body.appendChild(el);
-        return;
-      }
-      if (kind === 'icon') {
-        // Icon suggestion as a picture: the suggested icon rendered as a
-        // real element on a small card at the target spot.
-        var el = document.createElement('div');
-        el.className = 'grill-ai-box grill-ai-icon';
-        el.setAttribute('data-idx', String(i));
-        el.style.left = b.x * sc + 'px';
-        el.style.top = b.y * sc + 'px';
-        el.style.width = Math.max(28, b.w * sc) + 'px';
-        el.style.height = Math.max(28, b.h * sc) + 'px';
-        var ic = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        ic.setAttribute('viewBox', '0 0 24 24');
-        ic.innerHTML = b.icon || '';
-        el.appendChild(ic);
-        aiBadge(el, i, b.label);
-        document.body.appendChild(el);
-        return;
-      }
-      if (kind === 'color') {
-        // Color suggestion as a picture: the current and the suggested
-        // swatch side by side, the hex line small and grey under each.
-        function swcol(name) {
-          var col = document.createElement('span');
-          col.className = 'grill-ai-swcol';
-          var sw = document.createElement('span');
-          sw.className = 'grill-ai-swatch';
-          sw.style.background = b[name] || 'transparent';
-          var hx = document.createElement('span');
-          hx.className = 'grill-ai-hex';
-          hx.textContent = b[name] || '';
-          col.appendChild(sw);
-          col.appendChild(hx);
-          return col;
-        }
-        var el = document.createElement('div');
-        el.className = 'grill-ai-box grill-ai-color';
-        el.setAttribute('data-idx', String(i));
-        el.style.left = b.x * sc + 'px';
-        el.style.top = b.y * sc + 'px';
-        el.appendChild(swcol('current'));
-        var ar = document.createElement('span');
-        ar.className = 'grill-ai-arrowmini';
-        ar.textContent = '\\u2192';
-        el.appendChild(ar);
-        el.appendChild(swcol('suggested'));
-        aiBadge(el, i, b.label);
-        document.body.appendChild(el);
-        return;
-      }
-      var el = document.createElement('div');
-      el.className = 'grill-ai-box';
-      el.setAttribute('data-idx', String(i));
-      el.style.left = b.x * sc + 'px';
-      el.style.top = b.y * sc + 'px';
-      el.style.width = b.w * sc + 'px';
-      el.style.height = b.h * sc + 'px';
-      aiBadge(el, i, b.label);
-      document.body.appendChild(el);
-    });
-  }
-  function refreshAi() {
-    if (aiGroup) {
-      aiGroup.style.display = aiOriginal.length ? '' : 'none';
-    }
-    if (aiCount) {
-      aiCount.textContent = ANN.fmt_ai_count.replace('%%d', aiBoxes.length);
-    }
-  }
-  var aiClearBtn = document.getElementById('grill-ai-clear');
-  var aiRestoreBtn = document.getElementById('grill-ai-restore');
-  if (aiClearBtn) {
-    aiClearBtn.addEventListener('click', function () {
-      aiBoxes = [];
-      renderAi();
-      refreshAi();
-    });
-  }
-  if (aiRestoreBtn) {
-    aiRestoreBtn.addEventListener('click', function () {
-      aiBoxes = aiOriginal.slice();
-      renderAi();
-      refreshAi();
-    });
-  }
-  window.addEventListener('resize', renderAi);
-  renderAi();
-  refreshAi();
   function refresh() {
-    count.textContent = ANN.fmt_ann_count.replace('%%d', boxes.length);
-    toggle.className = on ? '' : 'off';
-    toggle.textContent = on ? ANN.ann_stop : ANN.ann_toggle;
+    var n = boxes.length + arrows.length;
+    count.textContent = String(n);
+    count.hidden = n === 0;
+    count.title = ANN.fmt_ann_count.replace('%%d', n);
+    fabn.textContent = String(n);
+    fabn.hidden = n === 0;
+    fab.className = n ? 'has' : '';
+    toggle.className = on ? 'mode sel' : 'mode';
+    toggle.setAttribute('aria-pressed', on ? 'true' : 'false');
+    tryBtn.className = on ? 'mode' : 'mode sel';
+    tryBtn.setAttribute('aria-pressed', on ? 'false' : 'true');
     document.body.classList.toggle('grill-ann-on', on);
     if (undoBtn) { undoBtn.disabled = !undoStack.length; }
     if (redoBtn) { redoBtn.disabled = !redoStack.length; }
@@ -2677,10 +2948,10 @@ var aiBoxes = aiOriginal.slice();</script>
     var mk = 'ah' + a.n;
     layer.innerHTML = '<defs><marker id="' + mk + '" markerWidth="8" '
       + 'markerHeight="8" refX="6" refY="3" orient="auto">'
-      + '<path d="M0,0 L6,3 L0,6 Z" fill="#f59e0b"/></marker></defs>'
+      + '<path d="M0,0 L6,3 L0,6 Z" fill="#CF7C00"/></marker></defs>'
       + '<line x1="' + (x1 - ox) + '" y1="' + (y1 - oy)
       + '" x2="' + (x2 - ox) + '" y2="' + (y2 - oy)
-      + '" stroke="#f59e0b" stroke-width="3" stroke-linecap="round" '
+      + '" stroke="#CF7C00" stroke-width="3" stroke-linecap="round" '
       + 'marker-end="url(#' + mk + ')"/>'
       + '<line class="hit" x1="' + (x1 - ox) + '" y1="' + (y1 - oy)
       + '" x2="' + (x2 - ox) + '" y2="' + (y2 - oy)
@@ -2751,7 +3022,7 @@ var aiBoxes = aiOriginal.slice();</script>
     });
     el.appendChild(cap);
     var x = document.createElement('button');
-    x.className = 'grill-ann-x'; x.textContent = '\\u00d7';
+    x.className = 'grill-ann-x'; x.innerHTML = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
     x.type = 'button';
     x.setAttribute('aria-label', ANN.fmt_ann_remove.replace('%%d', b.n));
     x.addEventListener('click', function (ev) {
@@ -2772,30 +3043,198 @@ var aiBoxes = aiOriginal.slice();</script>
     el.appendChild(grip);
     document.body.appendChild(el);
   }
-  toggle.addEventListener('click', function () { on = !on; refresh(); });
-  // Self-capture: serialize the whole page (toolbar hidden, caption texts
-  // baked into the DOM as value attributes) into an SVG foreignObject and
-  // raster it to a PNG dataURL. Self-contained pages capture cleanly; on
-  // any failure the flow degrades to notes-only.
-  function capturePage(cb) {
-    var toolbar = document.getElementById('grill-ann-toolbar');
-    var topbar = document.getElementById('grill-ann-toolbar-top');
-    var prevVis = toolbar.style.visibility;
-    var prevTop = topbar ? topbar.style.visibility : '';
-    toolbar.style.visibility = 'hidden';
-    if (topbar) { topbar.style.visibility = 'hidden'; }
-    document.querySelectorAll('.grill-ann-cap').forEach(function (c) {
-      c.textContent = c.value;  // a textarea's value lives in its text node
+  toggle.addEventListener('click', function () { on = true; refresh(); });
+  tryBtn.addEventListener('click', function () { on = false; refresh(); });
+  // One pill that never has to cover the page: drag it by the grip, or
+  // collapse it to a round badge that carries the mark count.
+  function place(el, x, y) {
+    x = Math.max(4, Math.min(window.innerWidth - el.offsetWidth - 4, x));
+    y = Math.max(4, Math.min(window.innerHeight - el.offsetHeight - 4, y));
+    el.style.left = x + 'px'; el.style.top = y + 'px';
+    el.style.right = 'auto'; el.style.bottom = 'auto';
+  }
+  var grip = document.getElementById('grill-ann-grip');
+  var dragFrom = null;
+  grip.addEventListener('pointerdown', function (ev) {
+    var r = bar.getBoundingClientRect();
+    dragFrom = { dx: ev.clientX - r.left, dy: ev.clientY - r.top };
+    grip.setPointerCapture(ev.pointerId);
+    ev.preventDefault();
+  });
+  grip.addEventListener('pointermove', function (ev) {
+    if (dragFrom) {
+      place(bar, ev.clientX - dragFrom.dx, ev.clientY - dragFrom.dy);
+    }
+  });
+  ['pointerup', 'pointercancel'].forEach(function (t) {
+    grip.addEventListener(t, function () { dragFrom = null; });
+  });
+  document.getElementById('grill-ann-collapse').addEventListener('click',
+    function () {
+      var r = bar.getBoundingClientRect();
+      document.body.classList.add('grill-ann-min');
+      place(fab, r.left, r.bottom - fab.offsetHeight);
     });
-    var restore = function () {
-      toolbar.style.visibility = prevVis;
-      if (topbar) { topbar.style.visibility = prevTop; }
-    };
-    try {
-      var root = document.documentElement;
-      var W = Math.max(root.scrollWidth, document.body.scrollWidth);
-      var H = Math.max(root.scrollHeight, document.body.scrollHeight);
-      var xhtml = new XMLSerializer().serializeToString(root);
+  fab.addEventListener('click', function () {
+    var r = fab.getBoundingClientRect();
+    document.body.classList.remove('grill-ann-min');
+    place(bar, r.left, r.bottom - bar.offsetHeight);
+  });
+  window.addEventListener('resize', function () {
+    [bar, fab].forEach(function (el) {
+      if (el.style.left) {
+        place(el, parseFloat(el.style.left), parseFloat(el.style.top));
+      }
+    });
+  });
+  // Auto-activates Annotate for linked popups: a tab opened from an
+  // option (q and o in the query) lands inside edit mode immediately -
+  // the user is in the interface, not on a bare page hunting a toggle.
+  if (cardIdx !== null && optIdx !== null) { on = true; refresh(); }
+  // Self-capture, capture-first-then-swap: the DOM is cloned (the live
+  // page is never mutated), the toolbar is dropped from the clone and
+  // caption texts are baked in, every asset is inlined as a data URL
+  // (img sources, stylesheet links with their url() references, canvas
+  // bitmaps), and the clone serializes into an SVG foreignObject and
+  // rasters to a PNG. A residual external reference or a blank raster
+  // aborts the capture: the console keeps the original capture - a bad
+  // capture never replaces a good one.
+  function inlineAssets(root) {
+    var jobs = [];
+    function toDataURL(url) {
+      return fetch(url, { credentials: 'same-origin' }).then(function (r) {
+        if (!r.ok) { throw new Error('HTTP ' + r.status); }
+        return r.blob();
+      }).then(function (blob) {
+        return new Promise(function (res, rej) {
+          var fr = new FileReader();
+          fr.onload = function () { res(fr.result); };
+          fr.onerror = function () { rej(new Error('read failed')); };
+          fr.readAsDataURL(blob);
+        });
+      });
+    }
+    function abs(u, base) { return new URL(u, base || location.href).href; }
+    Array.prototype.forEach.call(root.querySelectorAll('img[src]'),
+      function (im) {
+        var src = im.getAttribute('src') || '';
+        if (!src || /^data:/i.test(src)) { return; }
+        jobs.push(toDataURL(abs(src)).then(function (d) {
+          im.setAttribute('src', d);
+        }));
+      });
+    Array.prototype.forEach.call(
+      root.querySelectorAll('link[rel~="stylesheet"][href]'), function (lk) {
+        var href = lk.getAttribute('href') || '';
+        if (!href || /^data:/i.test(href)) { return; }
+        var url = abs(href);
+        jobs.push(fetch(url, { credentials: 'same-origin' })
+          .then(function (r) {
+            if (!r.ok) { throw new Error('HTTP ' + r.status); }
+            return r.text();
+          }).then(function (css) {
+            if (/@import/i.test(css)) {
+              throw new Error('css @import cannot be inlined');
+            }
+            var cssRe = /url\\(\\s*(['"]?)([^'")]+)\\1\\s*\\)/g;
+            var map = {};
+            var refs = [];
+            css.replace(cssRe, function (m, q, u) {
+              if (u && !/^data:/i.test(u) && !/^#/i.test(u)
+                  && !Object.prototype.hasOwnProperty.call(map, u)) {
+                map[u] = '';
+                refs.push(u);
+              }
+              return m;
+            });
+            return Promise.all(refs.map(function (u) {
+              return toDataURL(abs(u, url)).then(function (d) {
+                map[u] = d;
+              });
+            })).then(function () {
+              return css.replace(cssRe, function (m, q, u) {
+                return Object.prototype.hasOwnProperty.call(map, u)
+                  ? 'url("' + map[u] + '")' : m;
+              });
+            });
+          }).then(function (css) {
+            var st = document.createElement('style');
+            st.textContent = css;
+            lk.parentNode.replaceChild(st, lk);
+          }));
+      });
+    Array.prototype.forEach.call(root.querySelectorAll('canvas'),
+      function (cv) {
+        jobs.push(new Promise(function (res, rej) {
+          try {
+            var im = document.createElement('img');
+            im.setAttribute('src', cv.toDataURL('image/png'));
+            if (cv.parentNode) { cv.parentNode.replaceChild(im, cv); }
+            res();
+          } catch (e) { rej(e); }
+        }));
+      });
+    return Promise.all(jobs).then(function () {
+      // A residual external reference would raster blank under the
+      // SVG-as-image rule (no external resources load there): any one
+      // left after inlining aborts the whole capture.
+      var left = null;
+      Array.prototype.forEach.call(
+        root.querySelectorAll('img[src], link[href]'), function (el) {
+          var u = el.getAttribute('src') || el.getAttribute('href') || '';
+          if (!left && u && !/^data:/i.test(u) && !/^#/i.test(u)) {
+            left = u;
+          }
+        });
+      if (left) { throw new Error('external reference: ' + left); }
+      return root;
+    });
+  }
+  function blankRaster(cv) {
+    var s = document.createElement('canvas');
+    s.width = 32; s.height = 32;
+    var sx = s.getContext('2d');
+    sx.drawImage(cv, 0, 0, 32, 32);
+    var px = sx.getImageData(0, 0, 32, 32).data;
+    var seen = {};
+    for (var i = 0; i < px.length; i += 4) {
+      seen[px[i] + ',' + px[i + 1] + ',' + px[i + 2]] = 1;
+    }
+    var n = 0;
+    for (var k in seen) { n++; }
+    return n <= 2;  // one flat color (plus antialiasing) is a blank raster
+  }
+  function capturePage(cb) {
+    // cb(dataUrl, reason): a null dataUrl carries the failed stage's
+    // reason up to the save handler's alert.
+    var capVals = {};
+    Array.prototype.forEach.call(
+      document.querySelectorAll('.grill-ann-cap'), function (c) {
+        capVals[c.getAttribute('data-seq')] = c.value;
+      });
+    var root = document.documentElement.cloneNode(true);
+    ['#grill-ann-toolbar', '#grill-ann-toolbar-top', '#grill-ann-fab']
+      .forEach(function (id) {
+      var el = root.querySelector(id);
+      if (el) { el.remove(); }
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('.grill-ann-cap'),
+      function (c) {
+        // A cloned textarea does not carry the typed value: bake the
+        // live value in by the caption's data-seq.
+        var v = capVals[c.getAttribute('data-seq')];
+        c.textContent = (v === undefined) ? c.value : v;
+      });
+    inlineAssets(root).then(function (clean) {
+      var W = Math.max(document.documentElement.scrollWidth,
+                       document.body.scrollWidth);
+      var H = Math.max(document.documentElement.scrollHeight,
+                       document.body.scrollHeight);
+      if (window.grillCaptureSize) {
+        var cs = window.grillCaptureSize();
+        W = cs.w; H = cs.h;
+      }
+      var xhtml = new XMLSerializer().serializeToString(clean);
       var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + W
         + '" height="' + H + '"><foreignObject width="100%%" height="100%%">'
         + xhtml + '</foreignObject></svg>';
@@ -2805,14 +3244,16 @@ var aiBoxes = aiOriginal.slice();</script>
           var cv = document.createElement('canvas');
           cv.width = W; cv.height = H;
           cv.getContext('2d').drawImage(img, 0, 0);
-          restore();
+          if (blankRaster(cv)) { cb(null, 'blank raster'); return; }
           cb(cv.toDataURL('image/png'));
-        } catch (e) { restore(); cb(null); }
+        } catch (e) { cb(null, 'raster failed: ' + e.message); }
       };
-      img.onerror = function () { restore(); cb(null); };
+      img.onerror = function () { cb(null, 'svg image failed to load'); };
       img.src = 'data:image/svg+xml;charset=utf-8,'
         + encodeURIComponent(svg);
-    } catch (e) { restore(); cb(null); }
+    }).catch(function (e) {
+      cb(null, 'asset inline failed: ' + (e && e.message ? e.message : e));
+    });
   }
   // Three tools: box (drag a frame), arrow (drag a line with a head),
   // eraser (click any user mark or AI mark to remove it).
@@ -2835,7 +3276,7 @@ var aiBoxes = aiOriginal.slice();</script>
     }
   });
   function eraseAt(ev) {
-    if (ev.target.closest('.grill-ai-x') || ev.target.closest('.grill-ann-x')) {
+    if (ev.target.closest('.grill-ann-x')) {
       return;  // the x buttons keep their own remove path
     }
     var um = ev.target.closest('.grill-ann-box');
@@ -2862,25 +3303,18 @@ var aiBoxes = aiOriginal.slice();</script>
       refresh();
       return;
     }
-    var aim = ev.target.closest('.grill-ai-box');
-    if (aim) {
-      var idx = Number(aim.getAttribute('data-idx'));
-      aiBoxes.splice(idx, 1);
-      renderAi();
-      refreshAi();
-    }
   }
   document.addEventListener('mousedown', function (ev) {
     if (!on || ev.button !== 0
         || ev.target.closest('#grill-ann-toolbar')
-        || ev.target.closest('#grill-ann-toolbar-top')) { return; }
+        || ev.target.closest('#grill-ann-fab')
+        || ev.target.closest('.grill-ann-cap')) { return; }
     if (tool === 'eraser') {
       eraseAt(ev);
       return;
     }
     if (ev.target.closest('.grill-ann-box')
-        || ev.target.closest('.grill-ann-arrow')
-        || ev.target.closest('.grill-ai-box')) { return; }
+        || ev.target.closest('.grill-ann-arrow')) { return; }
     if (tool === 'arrow') {
       var layer = document.createElementNS(
         'http://www.w3.org/2000/svg', 'svg');
@@ -2925,10 +3359,10 @@ var aiBoxes = aiOriginal.slice();</script>
           + L + 'px');
       drawing.el.innerHTML = '<defs><marker id="ah' + '" markerWidth="8" '
         + 'markerHeight="8" refX="6" refY="3" orient="auto">'
-        + '<path d="M0,0 L6,3 L0,6 Z" fill="#f59e0b"/></marker></defs>'
+        + '<path d="M0,0 L6,3 L0,6 Z" fill="#CF7C00"/></marker></defs>'
         + '<line x1="' + (x1 - ox) + '" y1="' + (y1 - oy)
         + '" x2="' + (x2 - ox) + '" y2="' + (y2 - oy)
-        + '" stroke="#f59e0b" stroke-width="3" stroke-linecap="round" '
+        + '" stroke="#CF7C00" stroke-width="3" stroke-linecap="round" '
         + 'marker-end="url(#ah)"/>';
       return;
     }
@@ -2965,6 +3399,28 @@ var aiBoxes = aiOriginal.slice();</script>
       draw(b); boxes.push(b); refresh();
     } else { b.el.remove(); }
   });
+  // Unsaved marks survive an accidental replace or close: the browser asks
+  // before this page goes away (for example when another option's annotate
+  // entry is opened into the same tab). The three explicit buttons set
+  // `leaving` first, so choosing to save, discard or generate never prompts.
+  var leaving = false;
+  window.addEventListener('beforeunload', function (ev) {
+    if (leaving || (!boxes.length && !arrows.length)) { return; }
+    ev.preventDefault();
+    ev.returnValue = '';
+  });
+  // Annotate mode keeps the page inert: a click that is meant to mark must
+  // never follow a link, submit a form or fire the page's own handlers.
+  // Try mode is the live page; the pill, the marks' own controls and the
+  // caption boxes always keep working.
+  document.addEventListener('click', function (ev) {
+    if (!on) { return; }
+    var tg = ev.target;
+    if (tg && tg.closest && tg.closest('#grill-ann-toolbar, #grill-ann-fab, '
+        + '.grill-ann-x, .grill-ann-cap')) { return; }
+    ev.preventDefault();
+    ev.stopPropagation();
+  }, true);
   saveBtn.addEventListener('click', function () {
     if (!boxes.length && !arrows.length) {
       window.alert(ANN.ann_draw_first);
@@ -2977,12 +3433,20 @@ var aiBoxes = aiOriginal.slice();</script>
     var notes = boxes.concat(arrows)
       .filter(function (b) { return (b.caption || '').trim(); })
       .map(function (b) { return b.n + ': ' + b.caption.trim(); });
-    capturePage(function (dataUrl) {
+    capturePage(function (dataUrl, reason) {
+      if (!dataUrl) {
+        // Capture-first-then-swap: a failed capture never swaps. The tab
+        // stays open for a retry and the alert names the failed stage.
+        window.alert(ANN.fmt_capture_fail_reason.replace(
+          '%%s', reason || 'unknown'));
+        return;
+      }
+      leaving = true;  // the capture is good and the tab is about to close
       // Swap the option's evidence in the console tab, pick that option,
       // and attach the capture + notes so they ride the submitted answer.
       window.opener.postMessage(
         { grillSave: { q: parseInt(cardIdx, 10), o: parseInt(optIdx, 10),
-                       image: dataUrl || '', notes: notes } },
+                       image: dataUrl, notes: notes } },
         '*');
       // Return to the console tab: focus it by its window name (a plain
       // cross-tab focus() is ignored by the browser), then close this
@@ -3004,13 +3468,12 @@ var aiBoxes = aiOriginal.slice();</script>
         }) }) }).catch(function (e) {
         window.alert(ANN.fmt_ann_save_fail.replace('%%s', e.message));
       });
-      if (!dataUrl) { window.alert(ANN.ann_capture_fail); }
     });
   });
-  // Generate prototype: the user cannot say the change in words. The
+  // Alternatives request: the user cannot say the change in words. The
   // marks saved so far ride along (zero marks is fine - "I cannot say
   // it" needs no annotation), the option is flagged, and the console
-  // shows the chip; the agent answers with a generated prototype round.
+  // shows the chip; the agent answers with 3 alternatives for the marks.
   var protoBtn = document.getElementById('grill-ann-proto');
   if (protoBtn) {
     protoBtn.addEventListener('click', function () {
@@ -3021,7 +3484,8 @@ var aiBoxes = aiOriginal.slice();</script>
       var notes = boxes.concat(arrows)
         .filter(function (b) { return (b.caption || '').trim(); })
         .map(function (b) { return b.n + ': ' + b.caption.trim(); });
-      capturePage(function (dataUrl) {
+      capturePage(function (dataUrl, reason) {
+        leaving = true;  // the request leaves with the tab
         window.opener.postMessage(
           { grillSave: { q: parseInt(cardIdx, 10), o: parseInt(optIdx, 10),
                          image: dataUrl || '', notes: notes,
@@ -3044,7 +3508,10 @@ var aiBoxes = aiOriginal.slice();</script>
           }) }) }).catch(function (e) {
           window.alert(ANN.fmt_ann_save_fail.replace('%%s', e.message));
         });
-        if (!dataUrl) { window.alert(ANN.ann_capture_fail); }
+        if (!dataUrl) {
+          window.alert(ANN.fmt_capture_fail_reason.replace(
+            '%%s', reason || 'unknown'));
+        }
       });
     });
   }
@@ -3067,10 +3534,6 @@ _PAGE_TEMPLATE = """<!DOCTYPE html>
 <section>
 <h2>%(options_head)s</h2>
 %(radios)s
-</section>
-<section>
-<h2>%(note_head)s</h2>
-<textarea id="note" rows="4" placeholder="%(note_placeholder)s"></textarea>
 </section>
 %(links)s
 <section class="actions">
@@ -3158,11 +3621,11 @@ _CONFIRM_TEMPLATE = """<!DOCTYPE html>
 <meta charset="utf-8">
 <title>%(title)s</title>
 <style>
-:root { color-scheme: light; }
+:root { color-scheme: light; --text: #0f172a; --soft: #475569; --faint: #64748b; --ink-ok: #15803d; --okbg: #f0fdf4; }
 * { box-sizing: border-box; }
 body { font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
        margin: 0; color: var(--text);
-       background: linear-gradient(135deg, #f1faff, #eef3ff 60%%, #f8f4ff);
+       background: #f5f5f4;
        display: flex; min-height: 100vh; align-items: center; justify-content: center; }
 main { max-width: 480px; width: 100%%; padding: 24px; text-align: center; }
 .confirm { border: 1px solid #bbf7d0; background: var(--okbg); color: var(--ink-ok);
@@ -3186,6 +3649,12 @@ main { max-width: 480px; width: 100%%; padding: 24px; text-align: center; }
 <script>const CHROME = %(chrome)s;</script>
 <script>
 (function () {
+  // the round is over: drop the console's browser-side draft
+  try {
+    Object.keys(window.localStorage).forEach(function (k) {
+      if (k.indexOf('grill-draft:') === 0) { window.localStorage.removeItem(k); }
+    });
+  } catch (e) {}
   var countdown = 3;
   var label = document.getElementById('count');
   var fallback = document.getElementById('fallback');
@@ -3211,11 +3680,11 @@ _ERROR_PAGE_TEMPLATE = """<!DOCTYPE html>
 <meta charset="utf-8">
 <title>%(title)s</title>
 <style>
-:root { color-scheme: light; }
+:root { color-scheme: light; --text: #0f172a; --faint: #64748b; --ink-err: #b91c1c; --line-err: #fecaca; --tint-err: #fef2f2; }
 * { box-sizing: border-box; }
 body { font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
        margin: 0; color: var(--text);
-       background: linear-gradient(135deg, #f1faff, #eef3ff 60%%, #f8f4ff); }
+       background: #fff; }
 main { max-width: 640px; margin: 40px auto; padding: 0 16px; }
 .errbox { border: 1px solid var(--line-err); background: var(--tint-err); color: var(--ink-err);
           font-weight: 700; font-size: 16px; padding: 18px 20px;
@@ -3241,10 +3710,10 @@ def _render_confirm(target, lang='en'):
         'lang_attr': _chrome_lang(lang),
         'title': chrome['confirm_title'],
         'confirm': chrome['confirm_title'],
-        'fmt_saved': chrome['fmt_confirm_saved'],
+        'fmt_saved': chrome['fmt_confirm_saved'].replace('%s', _esc(target), 1),
         'closing': chrome['confirm_closing'],
         'fallback': chrome['confirm_fallback'],
-        'chrome': json.dumps(chrome, ensure_ascii=True),
+        'chrome': _json_for_script(chrome, ensure_ascii=True),
     }
 
 
@@ -3314,7 +3783,7 @@ def _rich_line(ln, lead=''):
     """One rich-text line -> a structured bullet div. A leading markdown-style
     bullet mark ("- ", "* ", "· ", "• ") is stripped: the renderer adds its
     own bullet dot, so a literal mark would double up. A leading "N." /
-    "N、" / "N)" marker instead renders an ordered, left-aligned item with
+    "N\u3001" / "N)" marker instead renders an ordered, left-aligned item with
     its number bolded and no bullet dot."""
     s = re.sub(r'^[-*·•]\s+', '', str(ln).strip())
     esc = _esc(s)
@@ -3326,6 +3795,12 @@ def _rich_line(ln, lead=''):
     m = _BL_LABEL_RE.match(esc)
     if m and _BL_CJK_RE.search(m.group(1)):
         label, colon, rest = m.group(1), m.group(2), m.group(3)
+        if '**' in label:
+            # "**label:** text": the label renders bold on its own, so the
+            # author's markers around it are dropped on both sides
+            label = label.replace('**', '')
+            if rest.count('**') % 2 == 1:
+                rest = rest.replace('**', '', 1)
     body = _rich_inline(rest)
     if lead:
         body = ('<b>%s</b> %s' % (lead, body)) if body else '<b>%s</b>' % lead
@@ -3406,7 +3881,7 @@ def _ask_subtitle(ask_lines):
     return ''.join('<p class="dqask">%s</p>' % p for p in parts)
 
 
-def _render_cards(questions, lang='en'):
+def _render_cards(questions, lang='en', annotate=True):
     """Render one <section class="card"> per question for the batch page.
 
     Card shell: header
@@ -3443,34 +3918,50 @@ def _render_cards(questions, lang='en'):
                 # capture (page-rendered overlay), so the decided region is
                 # always marked.
                 src = '/img?path=' + urllib.parse.quote(option['image'], safe='')
-                # Only rectangle marks draw as shotboxes on the capture:
-                # move/icon/color marks are annotate-page visuals and stay
-                # in the spec for the live overlay.
-                rect_boxes = [b for b in option['boxes']
-                              if b.get('kind', 'box') == 'box']
-                overlay = ''.join(
-                    '<span class="shotbox" data-x="%d" data-y="%d" '
-                    'data-w="%d" data-h="%d"><span class="shotnum">%d</span>'
-                    '%s</span>'
-                    % (b['x'], b['y'], b['w'], b['h'], n + 1,
-                       ('<span class="shotlabel">%s</span>' % _esc(b['label'])
-                        if b['label'] else ''))
-                    for n, b in enumerate(rect_boxes))
+                # Render every spec evidence mark on the capture (box, move, icon, color)
+                # so no mark kind is silently dropped.
+                ov_parts = []
+                for n, b in enumerate(option['boxes']):
+                    bkind = b.get('kind', 'box')
+                    lbl = _esc(b['label']) if b.get('label') else ''
+                    if bkind == 'box':
+                        bx, by, bw, bh = b['x'], b['y'], b['w'], b['h']
+                        extra = ('<span class="shotlabel">%s</span>' % lbl if lbl else '')
+                    elif bkind == 'move':
+                        fx, fy = b['from']['x'], b['from']['y']
+                        tx, ty = b['to']['x'], b['to']['y']
+                        bx, by = min(fx, tx), min(fy, ty)
+                        bw, bh = max(24, abs(tx - fx)), max(24, abs(ty - fy))
+                        extra = '<span class="shotlabel">%s (%d,%d -&gt; %d,%d)</span>' % (lbl, fx, fy, tx, ty)
+                    elif bkind == 'icon':
+                        bx, by, bw, bh = b['x'], b['y'], b['w'], b['h']
+                        extra = ('<span class="shotlabel">%s</span>' % lbl if lbl else '')
+                    else:  # color
+                        bx, by, bw, bh = b['x'], b['y'], 28, 28
+                        c_cur, c_sug = _esc(b['current']), _esc(b['suggested'])
+                        extra = ('<span class="shotlabel">%s (%s -&gt; %s)</span>' % (lbl, c_cur, c_sug))
+                    ov_parts.append(
+                        '<span class="shotbox" data-kind="%s" data-x="%d" data-y="%d" '
+                        'data-w="%d" data-h="%d"><span class="shotnum">%d</span>'
+                        '%s</span>' % (_esc(bkind), bx, by, bw, bh, n + 1, extra))
+                overlay = ''.join(ov_parts)
                 img = ('<span class="shotwrap"><img class="optimg" src="%s" '
                        'alt="%s" data-zoom data-shot '
                        'title="%s">%s</span>'
                        % (_esc(src), _t(lang, 'option_image_alt'),
                           _t(lang, 'click_enlarge'), overlay))
             openlink = ''
-            if option['url']:
+            if option['url'] and annotate:
                 # One capture per option; the live view stays one click away
                 # (an embedded iframe would duplicate the capture). A
                 # /static-served page opens annotate-capable: the toolbar
                 # is already there, one click on Annotate starts drawing.
+                # The spec-level annotate switch (annotate: false) removes
+                # this entry entirely - the capture stays, no annotate tab.
                 if _is_web_url(option['url']):
                     openlink = ('<a class="openlink" href="%s" target="_blank" '
                                 'rel="noopener" onclick="event.stopPropagation()">'
-                                '%s%s &#8599;</a>'
+                                '%s%s</a>'
                                 % (_esc(option['url']),
                                    _icon('arrow', 'ic ic-sm'),
                                    _t(lang, 'open_tab')))
@@ -3496,9 +3987,24 @@ def _render_cards(questions, lang='en'):
                                 'onclick="event.stopPropagation();'
                                 'window.open(this.href, \'grill-ann-tab\');'
                                 'return false;">'
-                                '%s%s &#8599;</a>'
+                                '%s%s</a>'
                                 % (ann_href, _icon('pencil', 'ic ic-sm'),
                                    _t(lang, 'open_tab')))
+            if not openlink and option['image'] and annotate:
+                # A screenshot without a live page still opens annotate:
+                # /annotate-shot wraps the capture in a page that carries
+                # the same overlay, and Save swaps the capture back.
+                shot_href = _esc('/annotate-shot?annotate=1&q=%d&o=%d&path=%s'
+                                 % (idx, no - 1,
+                                    urllib.parse.quote(option['image'], safe='')))
+                openlink = ('<a class="openlink" href="%s" '
+                            'target="grill-ann-tab" rel="opener" '
+                            'onclick="event.stopPropagation();'
+                            'window.open(this.href, \'grill-ann-tab\');'
+                            'return false;">'
+                            '%s%s</a>'
+                            % (shot_href, _icon('pencil', 'ic ic-sm'),
+                               _t(lang, 'open_shot')))
             if openlink:
                 # Right-aligned row: the mouse-friendly edge for the
                 # annotate-capable link.
@@ -3532,9 +4038,16 @@ def _render_cards(questions, lang='en'):
             if option.get('cons'):
                 cons = '<span class="why">%s</span>' % _sublist(
                     _t(lang, 'cons_lead'), option['cons'])
+            # Success criteria: the option's own acceptance lines; choosing
+            # the option confirms the decision and these lines together.
+            crit = ''
+            if option.get('criteria'):
+                crit = '<span class="why">%s</span>' % _sublist(
+                    _t(lang, 'criteria_lead'), option['criteria'])
             # Asking template: "N. 65% [RECOMMENDED] Option text",
             # evidence image right after the delta caption, then the
-            # details in Reason / Example / Pros / Cons order. The
+            # details in Reason / Example / Pros / Cons / Success
+            # criteria order. The
             # RECOMMENDED tag sits at the right end of the title row
             # (console-confirmed, round 4) so option labels align on a
             # single vertical scan line.
@@ -3547,11 +4060,11 @@ def _render_cards(questions, lang='en'):
                 '</span><span class="omain"><span class="otitle">'
                 '<b>%d.</b> %s<b>%s</b>%s</span>'
                 '<span class="oreveal"><span class="oinner">'
-                '%s%s%s%s%s%s</span>'
+                '%s%s%s%s%s%s%s</span>'
                 '</span></span></span></label>'
                 % (idx, _esc(option['label']), no, chips,
                    _esc(option['label']), rec, delta, img, why, example,
-                   pros, cons))
+                   pros, cons, crit))
         # Write-in option: every card offers "None of these - write my own
         # answer" as its last radio. It is renderer-added, never a spec
         # option, so the evidence gate and the 2-3 option shape still hold.
@@ -3574,8 +4087,8 @@ def _render_cards(questions, lang='en'):
             % (idx, len(options) + 1, _t(lang, 'own_label'), idx,
                _t(lang, 'own_placeholder'), _t(lang, 'paste_aria'),
                _icon('clip', 'ic ic-sm'), _t(lang, 'paste_hint'), idx))
-        # No per-card note field: the write-in input inside the last option
-        # is the card's one and only comment box (user-confirmed ruling).
+        # No per-card note box (the user dropped it): the write-in answers
+        # "none of these", and the annotator captions carry per-option remarks.
         nextbtn = ('<button type="button" class="nextbtn">%s%s</button>'
                    % (_icon('arrow', 'ic ic-sm'),
                       _t(lang, 'review_answers') if idx == len(questions) - 1
@@ -3594,6 +4107,49 @@ def _render_cards(questions, lang='en'):
         if question.get('evidence') == 'degraded':
             evbadge = ('<div class="evbadge">%s%s</div>'
                        % (_icon('clip', 'ic ic-sm'), _t(lang, 'evbadge')))
+        resblock = ''
+        if question.get('evidence') == 'intake' and question.get('resources'):
+            # Round 0: the resource list sits above the options, so the
+            # user confirms what the session will lean on before any
+            # question rests on it. The user's own files wear the baseline
+            # tag, never the look of our design.
+            rows = []
+            for res in question['resources']:
+                if res.get('original'):
+                    tag = ('<span class="restag">%s%s</span>'
+                           % (_icon('doc'), _t(lang, 'res_original')))
+                elif res.get('tag'):
+                    tag = ('<span class="restag">%s%s</span>'
+                           % (_icon(res['tag_icon']) if res.get('tag_icon') else '',
+                              _esc(res['tag'])))
+                else:
+                    tag = ''
+                note = ('<span class="resnote">%s</span>'
+                        % _rich_bullets(res['note'])
+                        if res.get('note') else '')
+                shot = ''
+                if res.get('image'):
+                    shot = ('<span class="shotwrap"><img class="optimg" '
+                            'src="%s" alt="%s" data-zoom title="%s"></span>'
+                            % (_esc('/img?path=' + urllib.parse.quote(
+                                res['image'], safe='')),
+                               _t(lang, 'res_image_alt'),
+                               _t(lang, 'click_enlarge')))
+                link = ''
+                if res.get('url'):
+                    link = ('<a class="openlink" href="%s" target="_blank" '
+                            'rel="noopener">%s%s</a>'
+                            % (_esc(res['url']),
+                               _icon('arrow', 'ic ic-sm'),
+                               _t(lang, 'res_open')))
+                rows.append('<li class="res"><span class="restitle">'
+                            '<b>%s</b>%s</span>%s%s%s</li>'
+                            % (_esc(res['label']), tag, note, shot, link))
+            resblock = ('<div class="reshead">%s %s</div>'
+                        '<ul class="reslist">%s</ul>'
+                        % (_icon(question.get('resources_icon') or 'folder'),
+                           _esc(question['resources_title']) if question.get('resources_title') else _t(lang, 'res_head'),
+                           ''.join(rows)))
         opsh = '%s %s' % (_icon('list'), _t(lang, 'options_head'))
         if has_prob:
             opsh += _t(lang, 'options_sorted')
@@ -3605,20 +4161,21 @@ def _render_cards(questions, lang='en'):
             '<header class="chead"><span class="qid">%s</span>'
             '<span class="cbar">'
             '<button type="button" class="cnav" data-cnav="prev" '
-            'aria-label="%s">&#8249;</button>'
+            'aria-label="%s">%s</button>'
             '<button type="button" class="cnav" data-cnav="next" '
-            'aria-label="%s">&#8250;</button>'
+            'aria-label="%s">%s</button>'
             '</span></header>'
             '<div class="cbody">'
             '<div class="dq"><span class="qmark">%s</span><div>'
             '<div class="kicker">%s</div>'
             '<h2>%s</h2>%s</div></div>'
-            '%s%s<div class="opshead">%s</div><div class="olist">%s</div>'
+            '%s%s%s<div class="opshead">%s</div><div class="olist">%s</div>'
             '%s</div></section>'
             % (_esc(question['qid']), _t(lang, 'prev_card_aria'),
-               _t(lang, 'next_card_aria'), _icon('help', 'ic ic-lg'),
+               _icon('chev_l'), _t(lang, 'next_card_aria'), _icon('chev_r'),
+               _icon('help', 'ic ic-lg'),
                _t(lang, 'kicker'), _esc(question['title']), ask_html,
-               evbadge, ctx, opsh, '\n'.join(opts), nextbtn))
+               evbadge, ctx, resblock, opsh, '\n'.join(opts), nextbtn))
     return '\n'.join(blocks)
 
 
@@ -3628,19 +4185,18 @@ def _render_page(title, qid, options, links):
         'css': _CSS,
         'subtitle': _t('en', 'subtitle_single'),
         'options_head': _t('en', 'options_head'),
-        'note_head': _t('en', 'note_head'),
-        'note_placeholder': _t('en', 'note_placeholder'),
         'submit': _t('en', 'submit'),
         'submit_hint': _t('en', 'submit_hint'),
         'radios': _render_radios(options, 'en'),
         'links': _render_links(links, 'en'),
-        'qid': json.dumps(qid),
-        'chrome': json.dumps(_CHROME['en'], ensure_ascii=True),
+        'qid': _json_for_script(qid),
+        'chrome': _json_for_script(_CHROME['en'], ensure_ascii=True),
         'js': _JS_SINGLE,
     }
 
 
-def _render_spec_page(title, questions, lang='en', alignment=None, topic=''):
+def _render_spec_page(title, questions, lang='en', alignment=None, topic='',
+                      annotate=True):
     chrome = _CHROME[_chrome_lang(lang)]
     keys_init = (
         '<span><span class="k">&#8592;</span>'
@@ -3664,12 +4220,12 @@ def _render_spec_page(title, questions, lang='en', alignment=None, topic=''):
         'keys_init': keys_init,
         'alignment': _render_alignment(topic, alignment or [], lang),
         'css': _CSS,
-        'cards': _render_cards(questions, lang),
-        'qids': json.dumps([q['qid'] for q in questions]),
-        'qtitles': json.dumps([q['title'] for q in questions]),
-        'pencil': json.dumps(_icon('pencil', 'ic ic-sm')),
-        'chrome': json.dumps(chrome, ensure_ascii=True),
-        'icons': json.dumps({'clock': _icon('clock', 'ic ic-xs'),
+        'cards': _render_cards(questions, lang, annotate=annotate),
+        'qids': _json_for_script([q['qid'] for q in questions]),
+        'qtitles': _json_for_script([q['title'] for q in questions]),
+        'pencil': _json_for_script(_icon('pencil', 'ic ic-sm')),
+        'chrome': _json_for_script(chrome, ensure_ascii=True),
+        'icons': _json_for_script({'clock': _icon('clock', 'ic ic-xs'),
                              'check': _icon('check', 'ic ic-xs'),
                              'circle_check': _icon('circle_check',
                                                    'ic ic-xs')}),
@@ -3750,13 +4306,13 @@ def _save_answer_images(answers, answers_path):
     import base64
     import binascii
     stem = answers_path.stem
-    saved_total = 0
+    pending = []
     for item in answers:
         images = item.get('images')
         if not images:
             continue
         qid_tag = re.sub(r'[^A-Za-z0-9_-]+', '_', str(item['qid']))[:40]
-        paths = []
+        decoded = []
         for k, im in enumerate(images, 1):
             head, _, b64 = im['data'].partition(',')
             mime = head[5:].split(';')[0]
@@ -3771,6 +4327,12 @@ def _save_answer_images(answers, answers_path):
                                  % (k, item['qid']))
             img_path = answers_path.with_name(
                 '%s-%s-img%d%s' % (stem, qid_tag, k, ext))
+            decoded.append((img_path, blob))
+        pending.append((item, decoded))
+    saved_total = 0
+    for item, decoded in pending:
+        paths = []
+        for img_path, blob in decoded:
             img_path.write_bytes(blob)
             paths.append(str(img_path))
             saved_total += 1
@@ -3870,9 +4432,19 @@ class _DecisionHandler(BaseHTTPRequestHandler):
     def _route_get(self):
         split = urllib.parse.urlsplit(self.path)
         if split.path in ('/', '/index.html'):
-            self._send(200, 'text/html; charset=utf-8', self.page_html)
+            html = self.page_html
+            sid = getattr(self, 'session', None)
+            if sid and '<head>' in html:
+                # the session token rides a meta tag: the console keys its
+                # browser-side draft by it (one server run, one draft)
+                html = html.replace(
+                    '<head>',
+                    '<head>\n<meta name="grill-session" content="%s">' % sid, 1)
+            self._send(200, 'text/html; charset=utf-8', html)
         elif split.path == '/img':
             self._serve_image(split.query)
+        elif split.path == '/annotate-shot':
+            self._serve_annotate_shot(split.query)
         elif split.path.startswith('/static/'):
             self._serve_static(split.path[len('/static/'):], split.query)
         else:
@@ -3887,6 +4459,9 @@ class _DecisionHandler(BaseHTTPRequestHandler):
             self._send(404, 'text/plain; charset=utf-8', 'no --static-root')
             return
         rel = urllib.parse.unquote(rel)
+        if '\x00' in rel:
+            self._send(400, 'text/plain; charset=utf-8', 'invalid path')
+            return
         target = (Path(root) / rel).resolve()
         if Path(root).resolve() not in target.parents:
             self._send(403, 'text/plain; charset=utf-8', 'forbidden')
@@ -3903,22 +4478,23 @@ class _DecisionHandler(BaseHTTPRequestHandler):
         if data is None:
             self._send(404, 'text/plain; charset=utf-8', 'not found')
             return
-        if ctype.startswith('text/html') and 'annotate=1' in query:
+        if ctype.startswith('text/html') and _query_param(query, 'annotate') == '1':
+            if not (getattr(self, 'spec_data', None) or {}).get('annotate',
+                                                               True):
+                # The spec-level annotate switch: a spec with annotate
+                # false never serves an annotate tab - the feature is
+                # off, not merely hidden.
+                self._send(404, 'text/plain; charset=utf-8',
+                           'annotate disabled for this spec')
+                return
             text = data.decode('utf-8', errors='replace')
             marker = '</body>'
             chrome = _CHROME[getattr(self, 'page_lang', 'en')]
-            # The option's spec boxes ride along as the red AI-mark layer:
-            # q/o arrive in the query, the boxes come from the loaded spec.
-            ai = {'captureWidth': 1000, 'boxes': []}
-            sd_spec = getattr(self, 'spec_data', None)
-            try:
-                sq = int(_query_param(query, 'q'))
-                so = int(_query_param(query, 'o'))
-                ai['boxes'] = [dict(b) for b in
-                               sd_spec['questions'][sq]['options'][so]['boxes']]
-            except (TypeError, ValueError, IndexError, KeyError, AttributeError):
-                pass
-            inject = _ANNOTATOR_ASSET % _annotator_injection(chrome, ai)
+            # The overlay carries no AI marks: the annotate tab renders the
+            # user's own marks only; the spec's evidence boxes stay on the
+            # console captures. q/o arrive in the query and wire the save
+            # round-trip back to the option.
+            inject = _ANNOTATOR_ASSET % _annotator_injection(chrome)
             if marker in text.lower():
                 idx = text.lower().rindex(marker)
                 text = text[:idx] + inject + text[idx:]
@@ -3943,6 +4519,61 @@ class _DecisionHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _serve_annotate_shot(self, query):
+        """Wrap one capture in a bare page that carries the annotation
+        overlay, so an option with a screenshot but no live page can be
+        marked up too. Same spec switch and same toolbar re-assert as the
+        /static annotate pages; q/o in the query wire the save back."""
+        if not (getattr(self, 'spec_data', None) or {}).get('annotate', True):
+            self._send(404, 'text/plain; charset=utf-8',
+                       'annotate disabled for this spec')
+            return
+        raw_path = _query_param(query, 'path')
+        if raw_path and '\x00' in raw_path:
+            self._send(400, 'text/plain; charset=utf-8', 'invalid path parameter')
+            return
+        if (not raw_path or IMAGE_TYPES.get(Path(raw_path).suffix.lower())
+                is None or not Path(raw_path).is_file()):
+            self._send(404, 'text/plain; charset=utf-8', 'image not found')
+            return
+        if Path(raw_path).resolve() not in _allowed_images(getattr(self, 'spec_data', None)):
+            self._send(403, 'text/plain; charset=utf-8', 'image outside spec allowlist')
+            return
+        lang = getattr(self, 'page_lang', 'en')
+        chrome = _CHROME[lang]
+        text = ('<!DOCTYPE html>\n<html lang="%s">\n<head>\n'
+                '<meta charset="utf-8">\n'
+                '<meta name="viewport" content="width=device-width, '
+                'initial-scale=1">\n<title>%s</title>\n'
+                '<style>html, body { margin: 0; background: #fff; } '
+                'img { display: block; max-width: 100%%; height: auto; }'
+                '</style>\n</head>\n<body>\n'
+                '<img src="/img?path=%s" alt="">\n'
+                '<script>window.grillCaptureSize = function () { '
+                'var r = document.querySelector("body > img")'
+                '.getBoundingClientRect(); '
+                'var w = r.right + window.scrollX, '
+                'h = r.bottom + window.scrollY; '
+                'Array.prototype.forEach.call(document.querySelectorAll('
+                '".grill-ann-box, .grill-ann-cap, .grill-ann-num, '
+                '.grill-ann-x, .grill-ann-arrow"), function (el) { '
+                'var b = el.getBoundingClientRect(); '
+                'w = Math.max(w, b.right + window.scrollX); '
+                'h = Math.max(h, b.bottom + window.scrollY); }); '
+                'return { w: Math.ceil(w), h: Math.ceil(h) }; };'
+                '</script>\n</body>\n</html>\n'
+                % (lang, _esc(chrome['open_shot']),
+                   _esc(urllib.parse.quote(raw_path, safe=''))))
+        text = text.replace('</body>',
+                            _ANNOTATOR_ASSET % _annotator_injection(chrome)
+                            + '</body>')
+        missing = [i for i in _PRELAUNCH_ANN_IDS if i not in text]
+        if missing:
+            self._send(500, 'text/plain; charset=utf-8',
+                       'annotator toolbar incomplete: %s' % ', '.join(missing))
+            return
+        self._send(200, 'text/html; charset=utf-8', text)
+
     def _serve_image(self, query):
         """Serve a local image file by absolute path.
 
@@ -3954,8 +4585,8 @@ class _DecisionHandler(BaseHTTPRequestHandler):
         scope for this threat model.
         """
         raw_path = _query_param(query, 'path')
-        if not raw_path:
-            self._send(400, 'text/plain; charset=utf-8', 'missing path parameter')
+        if not raw_path or '\x00' in raw_path:
+            self._send(400, 'text/plain; charset=utf-8', 'missing or invalid path parameter')
             return
         ctype = IMAGE_TYPES.get(Path(raw_path).suffix.lower())
         if ctype is None:
@@ -3963,8 +4594,17 @@ class _DecisionHandler(BaseHTTPRequestHandler):
                        'unsupported image type: %s (png/jpg/jpeg/gif only)'
                        % Path(raw_path).suffix.lower())
             return
+        allowed = _allowed_images(getattr(self, 'spec_data', None))
         try:
-            data = Path(raw_path).read_bytes()
+            resolved = Path(raw_path).resolve()
+        except OSError:
+            self._send(404, 'text/plain; charset=utf-8', 'image not found')
+            return
+        if resolved not in allowed:
+            self._send(403, 'text/plain; charset=utf-8', 'image outside spec allowlist')
+            return
+        try:
+            data = resolved.read_bytes()
         except OSError:
             self._send(404, 'text/plain; charset=utf-8',
                        'image not found: %s' % raw_path)
@@ -3988,12 +4628,13 @@ class _DecisionHandler(BaseHTTPRequestHandler):
                        json.dumps({'error': 'invalid JSON: %s' % exc}))
             return
         boxes = data.get('boxes') if isinstance(data, dict) else None
+        arrows = data.get('arrows', []) if isinstance(data, dict) else []
         proto = bool(data.get('proto')) if isinstance(data, dict) else False
-        if not isinstance(boxes, list) or (not boxes and not proto):
+        if not isinstance(boxes, list) or not isinstance(arrows, list) or (not boxes and not arrows and not proto):
             self._send(400, 'application/json',
-                       json.dumps({'error': 'boxes must be a non-empty list'}))
+                       json.dumps({'error': 'boxes or arrows must be a non-empty list'}))
             return
-        if not boxes and proto:
+        if not boxes and not arrows and proto:
             # A bare prototype request: nothing to record on disk, the
             # flag itself is the message.
             self._send(200, 'application/json',
@@ -4015,7 +4656,8 @@ class _DecisionHandler(BaseHTTPRequestHandler):
             self.answers_path.stem + '-annotations.json')
         payload = {'url': str(data.get('url', '')),
                    'title': str(data.get('title', '')),
-                   'boxes': boxes}
+                   'boxes': boxes,
+                   'arrows': arrows}
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
             tmp = target.with_name('%s.tmp%d' % (target.name,
@@ -4034,12 +4676,46 @@ class _DecisionHandler(BaseHTTPRequestHandler):
                    json.dumps({'ok': True, 'path': str(target),
                                'proto': proto, 'count': len(boxes)}))
 
+    def _cross_origin_refusal(self):
+        """Reason (a short string) when the browser says this POST did not
+        come from the console's own origin, else ''. A page on another site
+        or another local port must not be able to submit answers or write
+        annotations; requests that carry no browser header (curl, scripts,
+        the maintainer checks) pass."""
+        site = (self.headers.get('Sec-Fetch-Site') or '').strip().lower()
+        if site:
+            return '' if site == 'same-origin' else 'Sec-Fetch-Site: ' + site
+        origin = self.headers.get('Origin')
+        if origin is None:
+            return ''
+        host = (self.headers.get('Host') or '').strip().lower()
+        parts = urllib.parse.urlsplit(origin.strip().lower())
+        if (parts.scheme in ('http', 'https') and parts.netloc
+                and parts.netloc == host):
+            return ''
+        return 'Origin: ' + origin[:60]
+
     def _route_post(self):
         path = urllib.parse.urlsplit(self.path).path
+        refusal = self._cross_origin_refusal()
+        if refusal:
+            sys.stdout.write('[WARN] refused a cross-origin POST to %s (%s)\n'
+                             % (path[:40], refusal))
+            sys.stdout.flush()
+            self._send(403, 'text/plain; charset=utf-8',
+                       'forbidden: cross-origin request')
+            return
         try:
             length = int(self.headers.get('Content-Length') or 0)
         except ValueError:
-            length = 0
+            self._send(400, 'text/plain; charset=utf-8', 'invalid Content-Length')
+            return
+        if length < 0:
+            self._send(400, 'text/plain; charset=utf-8', 'invalid Content-Length')
+            return
+        if length > 64 * 1024 * 1024:
+            self._send(413, 'text/plain; charset=utf-8', 'payload too large')
+            return
         raw = self.rfile.read(length) if length > 0 else b''
         if path == '/annotations':
             self._handle_annotations(raw)
@@ -4091,7 +4767,7 @@ class _DecisionHandler(BaseHTTPRequestHandler):
 
 
 class _DecisionServer(ThreadingHTTPServer):
-    allow_reuse_address = False  # real bind probe: an occupied port must fail
+    allow_reuse_address = (os.name != 'nt')  # POSIX reuses TIME_WAIT without hijacking active listeners
     daemon_threads = True
 
 
@@ -4188,7 +4864,8 @@ def _run_server(args, spec):
                  or 'Decision Console — Round %d' % round_no)
         page_html = _render_spec_page(title, spec['questions'],
                                       spec.get('lang', 'en'),
-                                      spec.get('alignment'), spec.get('topic', ''))
+                                      spec.get('alignment'), spec.get('topic', ''),
+                                      annotate=spec.get('annotate', True))
         expected_qids = frozenset(q['qid'] for q in spec['questions'])
     else:
         round_no = args.round
@@ -4246,6 +4923,9 @@ def _run_server(args, spec):
     no_open = bool(getattr(args, 'no_open', False))
     sys.stdout.write('[INFO] session %s\n' % session)
     sys.stdout.write('[OK] serving %s\n' % url)
+    sys.stdout.write("[INFO] self-monitor: on Submit this server writes the answers, "
+                     "prints [OK] answers ready, and exits 0; this task's exit wakes "
+                     "the orchestrating session; no external watcher is needed\n")
     sys.stdout.flush()
     # Auto-open the console so the user notices a pending decision round
     # even when the server runs in the background. Failure is non-fatal:
@@ -4373,25 +5053,26 @@ def _build_parser():
     return parser
 
 
-def _annotator_injection(chrome, ai):
+def _annotator_injection(chrome):
     """The inject dict for the annotator asset. The pre-launch check
     formats the template with the same keys, so a missing key or a bare
     percent fails before the port binds (never as a runtime 500)."""
     return {
         'count_init': chrome['fmt_ann_count'].replace('%d', '0'),
-        'toggle_title': chrome['ann_toggle'],
-        'toggle_label': chrome['ann_toggle'],
+        'bar_label': chrome['ann_bar'],
+        'drag_title': chrome['ann_drag'],
+        'mode_mark': chrome['ann_mode_mark'],
+        'mode_mark_title': chrome['ann_mode_mark_title'],
+        'mode_try': chrome['ann_mode_try'],
+        'mode_try_title': chrome['ann_mode_try_title'],
+        'collapse_title': chrome['ann_collapse'],
+        'expand_title': chrome['ann_expand'],
         'save_title': chrome['ann_save_title'],
         'save_label': chrome['ann_save'],
         'return_title': chrome['ann_return_title'],
         'return_label': chrome['ann_return'],
         'proto_gen': chrome['proto_gen'],
         'proto_gen_title': chrome['proto_gen_title'],
-        'ai_count_init': chrome['fmt_ai_count'].replace('%d', '0'),
-        'ai_clear_t': chrome['ai_clear'],
-        'ai_clear': chrome['ai_clear'],
-        'ai_restore_t': chrome['ai_restore'],
-        'ai_restore': chrome['ai_restore'],
         'tool_box': chrome['tool_box'],
         'tool_arrow': chrome['tool_arrow'],
         'tool_eraser': chrome['tool_eraser'],
@@ -4404,8 +5085,7 @@ def _annotator_injection(chrome, ai):
         'redo_title': chrome['ann_redo'],
         'redo_label': chrome['ann_redo'],
         'redo_ic': _icon('redo', 'tool-ic'),
-        'ai_boxes': json.dumps(ai, ensure_ascii=True),
-        'ann': json.dumps(chrome, ensure_ascii=True),
+        'ann': _json_for_script(chrome, ensure_ascii=True),
     }
 
 
@@ -4416,9 +5096,9 @@ _PRELAUNCH_ANN_IDS = (
     'grill-ann-toolbar', 'grill-ann-toolbar-top', 'grill-tool-group',
     'grill-tool-box', 'grill-tool-arrow', 'grill-tool-eraser',
     'grill-ann-undo', 'grill-ann-redo',
-    'grill-ai-group', 'grill-ai-clear', 'grill-ai-restore',
-    'grill-ann-count', 'grill-ann-toggle', 'grill-ann-save',
-    'grill-ann-return', 'grill-ann-proto',
+    'grill-ann-count', 'grill-ann-toggle', 'grill-ann-try', 'grill-ann-modes',
+    'grill-ann-grip', 'grill-ann-save', 'grill-ann-return', 'grill-ann-proto',
+    'grill-ann-collapse', 'grill-ann-fab',
 )
 _PRELAUNCH_PROBE_TIMEOUT = 3
 
@@ -4477,8 +5157,7 @@ def _prelaunch_checks(spec, static_root):
             'restore the ids in _ANNOTATOR_ASSET')
     else:
         try:
-            _ANNOTATOR_ASSET % _annotator_injection(
-                _CHROME['en'], {'captureWidth': 1000, 'boxes': []})
+            _ANNOTATOR_ASSET % _annotator_injection(_CHROME['en'])
         except (KeyError, ValueError) as exc:
             bad(['annotator_asset'],
                 'annotator template does not format cleanly: %s' % exc,
@@ -4542,10 +5221,20 @@ def main(argv):
                                'the spec has no "round" field and no --round override '
                                'was given',
                                'add "round" to the spec or pass --round <N>')
-    if args.round is not None and args.round < 1:
+    if args.round is not None and args.round < 0:
         return _emit_error('arg_error', 'invalid --round value',
-                           '--round must be a positive integer, got %r' % args.round,
-                           'pass the decision round number (1, 2, ...)')
+                           '--round must be a non-negative integer, got %r' % args.round,
+                           'pass the decision round number (0 for the resource round, then 1, 2, ...)')
+    if spec is not None:
+        final_round = args.round if args.round is not None else spec['round']
+        if final_round != 0 and any(q['evidence'] == 'intake'
+                                    for q in spec['questions']):
+            return _emit_error('spec_error', 'intake card outside round 0',
+                               'intake cards (plain answers, no per-option '
+                               'evidence) belong to round 0, but this page '
+                               'is round %d' % final_round,
+                               'set the round to 0, or give each option '
+                               'rendered, wireframe or degraded evidence')
     if not 1 <= args.port <= 65535:
         return _emit_error('arg_error', 'invalid --port value',
                            '--port must be in 1..65535, got %r' % args.port,

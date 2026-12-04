@@ -45,7 +45,7 @@ The design tree renders as a lightweight ASCII tree (one ```text fence, indentat
 | 🎯 | Trigger | The decision question — a precise predicate: what must be decided and when it is on the frontier |
 | 🧮 | Logic | The numbered options with the landed choice marked `← agreed`; when a decision touches data, full SQL hangs under its step (same full-artifact and executable-SQL rules as the logic tree) |
 | 📤 | Output | What the decision settles — the consequence |
-| 🧪 | Acceptance criteria | Numbered items 1, 2, 3…, one item per line; `C<n> (<tag>): criterion — verify: <method>` (canonical criteria format); every node carries at least one — cross-node criteria go into the checklist only |
+| 🧪 | Acceptance criteria | Markdown checkbox items, one per line: `- [ ] C<n> (<tag>): criterion — verify: <method>` (canonical criteria format; the box rule is the checkbox contract below); every node carries at least one — cross-node criteria go into the checklist only |
 | 🧾 | Evidence | The concrete artifact the AI must issue to prove this item complete — command output, screenshot, file path, diff, query result set |
 | 🚨 | Fail | What happens when the decision is changed or rejected → downstream re-opens |
 | ⏱️ | Estimated time | Cost to implement the decision |
@@ -66,7 +66,7 @@ Skeleton (placeholders legal only in draft previews; confirmed nodes carry real 
 │       2. <option>
 │    📤 Output: <what this settles>
 │    🧪 Acceptance criteria:
-│       1. C<n> (<tag>): <criterion> — verify: <method>
+│       - [ ] C<n> (<tag>): <criterion> — verify: <method>
 │    🧾 Evidence: <artifact the AI issues to prove completion>
 │    🚨 Fail: <changed / rejected → downstream re-opens>
 │    ⏱️ Estimated time: ~<duration>
@@ -85,10 +85,10 @@ Every round opens with four header lines, then the question blocks:
 Design tree: <n> agreed / <m> open / <b> blocked (+<k> added) — Logic tree: <n> confirmed / <m> pending / <b> blocked (+<k> added) — counts must agree with both trees' status icons. No procedural logic in this round's input = write the logic-tree zero explicitly (e.g. `Logic tree: 0 confirmed / 0 pending / 0 blocked (+0 added)`); a round with no open design branch yet writes the design-tree zero the same way. An omitted audit line is a violation.
 📋 **Answer-back checklist**: <one line per open item — question → answered, or sub-agent + named delivery point>. (Round 1: "empty — nothing raised yet.")
 📋 **Agreed list**: <one line per agreed decision — short id + the decision in one sentence>. (Round 1: "none yet.")
-📋 **Criteria checklist**: <one line per paired criterion — C<n> (<tag>): criterion — verify: method — status>. (Round 1: "empty — no decisions confirmed yet.")
+📋 **Criteria checklist**: <the confirmed criteria, one checkbox line each, listed directly beneath this line: - [ ] C<n> (<tag>): criterion — verify: method; [x] only after its verify ran and passed (checkbox contract)>. (Round 1: "empty — no decisions confirmed yet.")
 ```
 
-A round may contain several questions: each question repeats the full block (❓ through ➡️ **Recommended Answer** with Pros/Cons); the four header lines appear once at the top of the round. The final-tree review (logic-tree stage 3) is presented as its own block after the 📋 lines — not inside a ❓ Explanation.
+A round may contain several questions: each question repeats the full block (❓ through ➡️ **Recommended Answer** with Pros/Cons and Success criteria); the four header lines appear once at the top of the round. The final-tree review (logic-tree stage 3) is presented as its own block after the 📋 lines — not inside a ❓ Explanation.
 
 When a direct instruction and your recommended option conflict, never silently pick one: put the conflict on the frontier — the instruction's consequence (shown with evidence) and the recommendation — and let the user resolve it.
 
@@ -102,18 +102,19 @@ When a direct instruction and your recommended option conflict, never silently p
 
 Tick every item before the round launches and again before it closes. The items verify the rules of this file; they add none.
 
-Launch:
+Before showing (the agent's silent defaults; the user is never asked to confirm them):
 
 - [ ] Audit line present; counts agree with both trees' status icons; zeros written explicitly.
 - [ ] Answer-back checklist reviewed; no user question silently dropped or deferred without a named delivery point.
 - [ ] Agreed list restated; a pending confirmation closes before any new topic opens.
-- [ ] Every option block carries the full question-form structure (❓ 💡 📊 ➡️ with Pros/Cons).
+- [ ] Every option block carries the full question-form structure (❓ 💡 📊 ➡️ with Pros/Cons and Success criteria; Doc rounds use the diff-block + Apply/Adjust/Skip form in references/doc-tree.md).
 
-Close:
+Before closing:
 
 - [ ] Every confirmed decision and node has its criterion drafted at confirmation time, never reconstructed later.
-- [ ] Five-category coverage sweep closed; every N/A carries a written reason.
+- [ ] At session close (Final acceptance round): five-category coverage sweep closed; every N/A carries a written reason.
 - [ ] Every confirmed item maps 1:1 to a deterministic criterion with its verify method.
+- [ ] Criteria are Markdown checkbox lines; a box is ticked only after its verify ran and passed, with the evidence on the same line.
 - [ ] External gates and consistency sweeps stated in the same deterministic form.
 - [ ] The proposal carried its neutral challenge before the user decided.
 
@@ -125,9 +126,11 @@ The Explanation protocol, its degraded path, and the measured-impact and .xlsx s
 
 ### Paired acceptance criteria — the criterion lands with the decision
 
-Acceptance criteria are never mass-produced at the end. The moment a design decision is confirmed (the user's answer lands) or a logic-tree node is confirmed, you draft its paired criterion — deterministic and self-checkable — and present it in the very next round as a numbered line: `📌 C<n> (<tag>): <criterion> — verify: <method>`. The user confirms or changes it like any other item; confirmed criteria enter the 📋 Criteria checklist with their tag and stay visible in every following round.
+Acceptance criteria are never mass-produced at the end: they are aligned with the decision or requirement they satisfy, at the moment it is raised. An option the agent proposes carries its own Success criteria (references/question-form.md), so choosing the option confirms the decision and its criteria in one answer and the lines enter the 📋 Criteria checklist in that round; a logic-tree node carries its acceptance items in its block, so confirming the node confirms them. A decision or requirement the user states in their own words has no option to carry its criteria: the moment it is stated you draft its paired criterion — deterministic and self-checkable — and present it in the very next round as an unticked checkbox line marked as a proposal: `- [ ] 📌 C<n> (<tag>): <criterion> — verify: <method>`. The user confirms or changes it like any other item; confirmed criteria enter the 📋 Criteria checklist with their tag (the 📌 mark drops) and stay visible in every following round.
 
-Pairing is universal: every confirmed decision and every confirmed node gets at least one criterion, trivial ones included (a label decision pairs with "the label renders exactly <text> in every supported language"). A criterion is written at confirmation time, from the confirmed wording — never reconstructed later from memory.
+**Checkbox contract.** Every acceptance criterion is a Markdown checkbox line, `- [ ] C<n> (<tag>): <criterion> — verify: <method>`, in the node block, in the round header's Criteria checklist and in the final acceptance round alike, so the agent can tick them itself. A box means verified and nothing else: the agent ticks `[x]` one criterion at a time, only after its verify method ran and passed, and writes the evidence on the same line (`— evidence: <path, command output or screenshot>`); a criterion that failed or was not run stays `[ ]`, and no implementation is handed over while any box is unticked. User confirmation is the ❓ answer, not the box: a criterion enters the checklist only once the user has confirmed it, and one whose decision re-opens leaves the checklist until it is re-confirmed. During implementation the agent works from this checklist: it re-reads it before starting, runs each verify as the matching work lands and ticks the box with its evidence, and re-runs every verify once more before the hand-over.
+
+Pairing is universal: every confirmed decision, every confirmed node and every requirement the user states gets at least one criterion, trivial ones included (a label decision pairs with "the label renders exactly <text> in every supported language"). A criterion is written at confirmation time, from the confirmed wording — never reconstructed later from memory.
 
 **Five-category tags.** Every criterion carries exactly one tag; the tags are the coverage sweep's checklist. A decision that touches several surfaces tags its criterion by what the check verifies (an approval loop's user-visible feedback → `interaction`; its enforcement invariant → `qa`):
 
@@ -141,7 +144,7 @@ At the final acceptance round the **coverage sweep** walks all five categories a
 
 ### Final acceptance round
 
-At the end, the final acceptance round **consolidates — it does not generate**: (1) restate the complete criteria checklist, every C<n> with its tag and verification method (all already user-confirmed); (2) run the five-category coverage sweep and propose only the criteria the pairing missed, each confirmed on the spot; (3) mark every non-applicable category `N/A — <reason>`; (4) present the consolidated list — a ❓ title, a short background, each criterion as a numbered line stating what it checks and how it is verified, then confirm / reject as the AskUserQuestion options with your recommendation. The full decision-table template does not apply to this round. Do not proceed until the user explicitly confirms them. Every criterion must be **deterministic and self-checkable**: it states the input, the operation, and the expected result precisely enough that a check either passes or fails — no "reasonable", "appropriate", "as needed", no judgment calls at verification time. Each criterion also states **how** it is verified (the command, the query, the inspection to run), not just what is verified. Coverage is one-to-one:
+At the end, the final acceptance round **consolidates — it does not generate**: (1) restate the complete criteria checklist, every C<n> with its tag and verification method (all already user-confirmed); (2) run the five-category coverage sweep and propose only the criteria the pairing missed, each confirmed on the spot; (3) mark every non-applicable category `N/A — <reason>`; (4) present the consolidated list — a ❓ title, a short background, each criterion as an unticked checkbox line (`- [ ] C<n> (<tag>): …`) stating what it checks and how it is verified, then confirm / reject as the AskUserQuestion options with your recommendation. The full decision-table template does not apply to this round. Do not proceed until the user explicitly confirms them. Every criterion must be **deterministic and self-checkable**: it states the input, the operation, and the expected result precisely enough that a check either passes or fails — no "reasonable", "appropriate", "as needed", no judgment calls at verification time. Each criterion also states **how** it is verified (the command, the query, the inspection to run), not just what is verified. Coverage is one-to-one:
 
 - Every confirmed design decision and every confirmed node maps to at least one checklist criterion — the sweep verifies this 1:1; a confirmed item without a criterion is a sweep failure.
 - Every logic-tree node maps to a mechanical check or a test case: given a stated input, node L<id> must fire and produce exactly the stated output (ordered chains get a case per leaf, plus cases proving the first-hit-wins order).

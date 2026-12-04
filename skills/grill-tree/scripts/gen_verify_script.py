@@ -38,10 +38,11 @@ import argparse
 import json
 import re
 import sys
+from urllib.parse import urlparse
 from urllib.request import urlopen
 
-VERSION = '$version'
-DEFAULT_URL = '$url'
+VERSION = $version_repr
+DEFAULT_URL = $url
 PREV_SNAPSHOT = $prev  # previous round's snapshot html (or None)
 CLICKTHROUGH_FILLED = False  # set True when the steps below are filled
 
@@ -57,29 +58,67 @@ def main():
     ap.add_argument('--url', default=DEFAULT_URL)
     args = ap.parse_args()
     issues = []
+    _pu = urlparse(args.url)
+    if _pu.scheme not in ('http', 'https') or not _pu.netloc:
+        return fail([{'loc': '--url', 'type': 'url',
+                      'msg': 'deployed url must be http(s): %s' % args.url,
+                      'fix': 'pass an http:// or https:// deployed page url'}])
     try:
         page = urlopen(args.url, timeout=15).read().decode('utf-8', 'replace')
     except OSError as exc:
         return fail([{'loc': '--url', 'type': 'url', 'msg': str(exc),
                       'fix': 'check the deployed page is reachable'}])
-    match = re.search(r'<div[^>]*class="[^"]*dock[^"]*"[^>]*>(.*?)</div>',
-                      page, re.S)
-    dock = match.group(1) if match else ''
-    if VERSION not in dock:
+    dock_re = re.compile(r'<([a-zA-Z][\\w-]*)\\b[^>]*(?:\\bid=.dock.|\\bclass=[^>]*\\bdock\\b|\\bdata-dock\\b)[^>]*>', re.I | re.S)
+    m_open = dock_re.search(page)
+    dock = ''
+    if m_open:
+        tag_name = m_open.group(1)
+        depth, pos = 1, m_open.end()
+        for tag in re.finditer(r'<(/?)%s\\b[^>]*>' % re.escape(tag_name), page[pos:], re.I):
+            depth += -1 if tag.group(1) else 1
+            if depth == 0:
+                dock = page[pos:pos + tag.start()]
+                break
+    dock_text = re.sub(r'<[^>]+>', ' ', dock)
+    if not re.search(r'(?<![\\w.-])' + re.escape(VERSION) + r'(?![\\w.-])', dock_text):
         issues.append({'loc': 'dock', 'type': 'version',
                        'msg': 'the dock does not carry version $version',
                        'fix': 'deploy the build of the tagged prototype '
                               'version'})
     if PREV_SNAPSHOT:
         try:
-            with open(PREV_SNAPSHOT, encoding='utf-8') as handle:
+            with open(PREV_SNAPSHOT, encoding='utf-8-sig') as handle:
                 base = handle.read()
         except OSError as exc:
             issues.append({'loc': 'baseline', 'type': 'baseline',
                            'msg': str(exc),
                            'fix': 'pass the previous snapshot path'})
         else:
-            if ' '.join(base.split()) not in ' '.join(page.split()):
+            def _norm_dock(h):
+                mo = dock_re.search(h)
+                if not mo:
+                    return h
+                tn, d, p0 = mo.group(1), 1, mo.end()
+                for tg in re.finditer(r'<(/?)%s\\b[^>]*>' % re.escape(tn), h[p0:], re.I):
+                    d += -1 if tg.group(1) else 1
+                    if d == 0:
+                        seg = h[mo.start():p0 + tg.end()]
+                        nseg = re.sub(r'(?<![\\w.-])v\\d+(?:\\.\\d+)*(?:-[0-9A-Za-z.-]+)?(?![\\w.-])', 'v_TAG_', seg)
+                        return h[:mo.start()] + nseg + h[p0 + tg.end():]
+                return h
+            tok_re = re.compile(r'<[^>]+>|[^<]+')
+            btoks = [' '.join(t.split()) for t in tok_re.findall(_norm_dock(base)) if t.strip()]
+            stoks = [' '.join(t.split()) for t in tok_re.findall(_norm_dock(page)) if t.strip()]
+            cur = 0
+            ok_base = True
+            for tk in btoks:
+                while cur < len(stoks) and stoks[cur] != tk:
+                    cur += 1
+                if cur == len(stoks):
+                    ok_base = False
+                    break
+                cur += 1
+            if not ok_base:
                 issues.append({'loc': 'baseline', 'type': 'baseline',
                                'msg': 'confirmed markup changed on the '
                                       'deployed page',
@@ -162,7 +201,8 @@ def main(argv=None):
     if not errors:
         try:
             out.write_text(TEMPLATE.substitute(
-                version=args.version, url=args.url, prev=prev or 'None',
+                version=args.version, version_repr=repr(args.version), url=repr(args.url),
+                prev=repr(prev) if prev else 'None',
                 name=out.name), encoding='utf-8', newline='\n')
         except OSError as exc:
             errors.append({'loc': '--out', 'type': 'io',

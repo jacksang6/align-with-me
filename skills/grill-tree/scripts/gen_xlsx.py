@@ -135,6 +135,12 @@ def _collect_table_issues(table, key, issues):
             'msg': '%s must contain at least a header row' % key,
             'fix': 'add a header row as the first array'})
         return
+    if isinstance(table[0], list) and len(table[0]) == 0:
+        issues.append({
+            'loc': '%s[1]' % key, 'type': 'empty',
+            'msg': '%s header row must not be empty' % key,
+            'fix': 'add at least one column header in row 1'})
+        return
     for r, row in enumerate(table):
         if not isinstance(row, list):
             issues.append({
@@ -157,7 +163,9 @@ def _collect_spec_issues(spec):
             'msg': 'spec root must be a JSON object',
             'fix': 'wrap candidates/measured/notes in one object'})
         return issues, []
-    for key in ('candidates', 'measured'):
+    is_ba = any(k in spec for k in ('before', 'after', 'rows_written'))
+    req_keys = ('before', 'after', 'rows_written') if is_ba else ('candidates', 'measured')
+    for key in req_keys:
         if key not in spec:
             issues.append({
                 'loc': key, 'type': 'missing',
@@ -209,9 +217,24 @@ def _write_table(ws, table):
 
 
 def build_workbook(spec, notes):
-    """Build the three-sheet workbook from a validated spec."""
+    """Build the three-sheet workbook from a validated spec.
+    Supports option-choice mode (Candidates/Measured/Notes) and
+    before-after mode (Before/After/Rows this option writes)."""
     workbook_cls = _openpyxl()
     wb = workbook_cls()
+    if 'before' in spec:
+        ws_before = wb.active
+        ws_before.title = 'Before'
+        _write_table(ws_before, spec['before'])
+        _write_table(wb.create_sheet('After'), spec['after'])
+        _write_table(wb.create_sheet('Rows this option writes'), spec['rows_written'])
+        if notes:
+            ws_notes = wb.create_sheet(SHEET_NOTES)
+            _write_table(ws_notes, [['No.', 'Content']])
+            for i, note in enumerate(notes, start=1):
+                ws_notes.cell(row=i + 1, column=1, value=i).alignment = BODY_ALIGN
+                ws_notes.cell(row=i + 1, column=2, value=note).alignment = BODY_ALIGN
+        return wb
     ws_candidates = wb.active
     ws_candidates.title = SHEET_CANDIDATES
     _write_table(ws_candidates, spec['candidates'])
@@ -276,7 +299,7 @@ def main(argv):
         return _emit_error('file_error', 'cannot write workbook',
                            '%s (%s)' % (out_path, exc),
                            'check the output directory exists and is writable')
-    except ValueError as exc:  # openpyxl rejects illegal control characters
+    except Exception as exc:  # openpyxl IllegalCharacterError / ValueError
         _cleanup_tmp(tmp_path)
         return _emit_error('spec_error', 'spec data rejected by openpyxl',
                            '%s (%s)' % (out_path, exc),
@@ -286,7 +309,8 @@ def main(argv):
         'ok': True,
         'command': 'gen_xlsx',
         'out': out_path,
-        'sheets': [SHEET_CANDIDATES, SHEET_MEASURED, SHEET_NOTES],
+        'sheets': ((['Before', 'After', 'Rows this option writes'] + ([SHEET_NOTES] if notes else []))
+                   if 'before' in spec else [SHEET_CANDIDATES, SHEET_MEASURED, SHEET_NOTES]),
     }
     sys.stdout.write(json.dumps(payload, ensure_ascii=False, indent=2) + '\n')
     return 0

@@ -59,6 +59,8 @@ def _bad(errors, loc, kind, msg, fix):
 
 def _lands_html(lands):
     if isinstance(lands, list):
+        if not lands:
+            return ''
         items = ''.join('<li>%s</li>' % html.escape(str(x)) for x in lands)
         return '<ul class="lands">%s</ul>' % items
     return html.escape(str(lands))
@@ -92,8 +94,11 @@ def _check_fields(data, errors):
             _bad(errors, ['decisions', i, 'lands'], 'type',
                  'lands must be a string or an array of strings',
                  'use a string or ["rule one", "rule two"]')
-        if d.get('stage') in ('S3', 'S4') and not d.get('probe') \
-                and not d.get('evidence'):
+        _p_raw = d.get('probe').strip() if isinstance(d.get('probe'), str) else ''
+        _p_ok = bool(_p_raw) and not _p_raw.lower().startswith(('javascript:', 'data:', 'vbscript:'))
+        _ev = d.get('evidence')
+        _e_ok = (isinstance(_ev, str) and bool(_ev.strip())) or (isinstance(_ev, list) and any(isinstance(x, str) and x.strip() for x in _ev))
+        if d.get('stage') in ('S3', 'S4') and not (_p_ok or _e_ok):
             _bad(errors, ['decisions', i], 'evidence',
                  'an S3/S4 decision needs implementable evidence',
                  'add "probe" (path to the support-probe document) or '
@@ -123,8 +128,11 @@ def _probe_link(path):
     verified API evidence beside the rule)."""
     if not path:
         return ''
+    raw = str(path).strip()
+    if raw.lower().startswith(('javascript:', 'data:', 'vbscript:')):
+        return ''
     return ' <a class="probe" href="%s">support-probe</a>' % html.escape(
-        str(path), quote=True)
+        raw, quote=True)
 
 
 def _evidence_block(decision):
@@ -207,8 +215,17 @@ def _write_ladder_fragment(ladder, lang, path):
         handle.write(_fragment_page('Version Ladder', body))
 
 
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        sys.stderr.write('[ERR] function spec input invalid\n')
+        sys.stderr.write(json.dumps({'error': {'errors': [
+            {'loc': 'args', 'type': 'arg_error', 'msg': message,
+             'fix': 'pass --spec <json> --out <html>'}]}}, ensure_ascii=False) + '\n')
+        raise SystemExit(2)
+
+
 def main():
-    parser = argparse.ArgumentParser()
+    parser = _Parser()
     parser.add_argument('--spec', required=True)
     parser.add_argument('--out', required=True)
     parser.add_argument('--alignment',
@@ -223,8 +240,8 @@ def main():
     args = parser.parse_args()
     errors = []
     try:
-        data = json.loads(Path(args.spec).read_text(encoding='utf-8'))
-    except OSError as exc:
+        data = json.loads(Path(args.spec).read_text(encoding='utf-8-sig'))
+    except (OSError, UnicodeDecodeError) as exc:
         _bad(errors, ['spec'], 'io', 'spec file unreadable', str(exc))
         data = None
     except json.JSONDecodeError as exc:
@@ -244,8 +261,12 @@ def main():
         try:
             adata = json.loads(Path(args.alignment).read_text(
                 encoding='utf-8-sig'))
-            alignment_rows = (adata.get('alignment', [])
-                              if isinstance(adata, dict) else [])
+            raw_align = adata.get('alignment', []) if isinstance(adata, dict) else []
+            if not isinstance(raw_align, list):
+                _bad(errors, ['alignment'], 'type', 'alignment must be a JSON array', 'pass {"alignment": [...]}')
+                alignment_rows = []
+            else:
+                alignment_rows = raw_align
         except (OSError, ValueError) as exc:
             _bad(errors, ['alignment'], 'io', 'alignment file unreadable',
                  str(exc))
@@ -255,9 +276,13 @@ def main():
         try:
             ldata = json.loads(Path(args.ladder).read_text(
                 encoding='utf-8-sig'))
-            ladder_rows = (ldata.get('ladder', [])
-                           if isinstance(ldata, dict) else [])
-        except (OSError, ValueError) as exc:
+            raw_ladder = ldata.get('ladder', []) if isinstance(ldata, dict) else []
+            if not isinstance(raw_ladder, list):
+                _bad(errors, ['ladder'], 'type', 'ladder must be a JSON array', 'pass {"ladder": [...]}')
+                ladder_rows = []
+            else:
+                ladder_rows = raw_ladder
+        except (OSError, ValueError, UnicodeDecodeError) as exc:
             _bad(errors, ['ladder'], 'io', 'ladder file unreadable', str(exc))
             ladder_rows = []
         base = Path(args.ladder).parent
@@ -281,7 +306,7 @@ def main():
         '<td>%s%s</td></tr>' % (
             html.escape(d['seq']), html.escape(d['stage']),
             html.escape(d['decision']),
-            html.escape(d.get('why', '')) or '&mdash;',
+            html.escape(str(d.get('why') or '')) or '&mdash;',
             _lands_html(d.get('lands', [])) or '&mdash;',
             _evidence_block(d))
         for d in decisions)

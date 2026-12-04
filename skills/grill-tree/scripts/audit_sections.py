@@ -99,8 +99,23 @@ def _split(lines):
         if close is not None:
             raw.append(('frontmatter', 0, close + 1))
             cursor = close + 1
-    heads = [i for i in range(cursor, total)
-             if lines[i].startswith('## ') or lines[i].startswith('### ')]
+    heads = []
+    fence_char = None
+    fence_len = 0
+    for i in range(cursor, total):
+        stripped = lines[i].lstrip()
+        if fence_char is None:
+            if stripped.startswith('```') or stripped.startswith('~~~'):
+                ch = stripped[0]
+                flen = len(stripped) - len(stripped.lstrip(ch))
+                fence_char, fence_len = ch, flen
+                continue
+        else:
+            if stripped.startswith(fence_char * fence_len) and not stripped.lstrip(fence_char).strip():
+                fence_char, fence_len = None, 0
+            continue
+        if lines[i].startswith('## ') or lines[i].startswith('### '):
+            heads.append(i)
     raw.append(('preamble', cursor, heads[0] if heads else total))
     for k, head in enumerate(heads):
         end = heads[k + 1] if k + 1 < len(heads) else total

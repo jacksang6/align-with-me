@@ -5,15 +5,15 @@ One question form and one evidence standard for every branch. Each tree file def
 ## Delivery
 
 - Non-UI questions go in the message body with clickable choices in the question tool. The whole frontier of the round goes out as ONE batch in a single question-tool call. The rendered template appears in the message body, and the options also appear as clickable choices in that call.
-- UI questions go out as decision-console cards carrying the same structure — never plain-text asking for a UI decision. The launch, notify and completion contract lives in references/uiux-tree.md. The console is the answering channel; the question tool is only the notify-and-wait channel.
+- UI and UX questions go out as decision-console cards carrying the same structure — never plain-text asking for a UI decision. The launch, notify and completion contract lives in references/uiux-tree.md. The console is the sole answering channel; the question tool is never used for console rounds.
 - The console page language follows the session language: the spec author sets the page `lang` field to the session language every round. Every fixed string on the page (buttons, hints, toolbar names) renders from the script's built-in copy table — never authored ad hoc in the spec.
 
 ## Options
 
-- Labels are A, B, C in the question body. Exception: console cards number options 1, 2, 3 and the digit keys 1-9 pick them. A question offers 2-3 options. The decision cell in any table holds the option text only, never the letter.
+- Labels are A, B, C in the question body. Exception: console cards number options 1, 2, 3 and the digit keys 1-9 pick them. A question offers 2-3 options; a style decision (one the user judges by looking) offers exactly 3 authored options, each visibly different from the other two. The decision cell in any table holds the option text only, never the letter.
 - Options are sorted by probability, descending. The recommended option is the one marked `➡️ Recommended Answer`.
 - In the template, ✅ marks the recommended option row; 🟡 and 🟤 are plain probability-order dots, not quality judgements.
-- Each option has Reason, Example, Pros, Cons.
+- Each option has Reason, Example, Pros, Cons and Success criteria.
 - Implementation support is probed, never assumed: an option that depends on an API, a platform capability, or existing project code reaches the user only after the agent has probed that support — searching the user's knowledge base first (an existing research document is cited and linked as the probe evidence), then probing the real environment for what the knowledge base lacks (file:line, command output, or captured reference). A capability with no verified support never becomes a choice: the option is dropped, or presented as blocked with the missing capability named. The probe result is written to a reference document — into the user's knowledge base when one exists, so research accumulates — and becomes the option's basis line, and the confirmed decision's paired criterion verifies through the probed support — designing what the environment cannot back is a violation.
 
 ## Real data only (hard rule)
@@ -80,6 +80,8 @@ A. 65% ✅ <Option A> (<one-line basis>)
    - Cons:
       1. <con>
       2. <con>
+   - Success criteria (choosing this option confirms them too):
+      - [ ] C<n> (<tag>): <criterion> — verify: <method>
 
 B. 25% 🟡 <Option B> (<one-line basis>)
    - Reason: <why this option is likely>
@@ -90,6 +92,8 @@ B. 25% 🟡 <Option B> (<one-line basis>)
    - Cons:
       1. <con>
       2. <con>
+   - Success criteria (choosing this option confirms them too):
+      - [ ] C<n> (<tag>): <criterion> — verify: <method>
 
 C. 10% 🟤 <Option C> (<one-line basis>)
    - Reason: <why this option is likely>
@@ -100,20 +104,23 @@ C. 10% 🟤 <Option C> (<one-line basis>)
    - Cons:
       1. <con>
       2. <con>
+   - Success criteria (choosing this option confirms them too):
+      - [ ] C<n> (<tag>): <criterion> — verify: <method>
 
 ➡️ **Recommended Answer:** 65% ✅ <Option A>
 ```
 
 - The 💡 block is never dropped. If a bullet does not apply, write one line saying why.
+- Success criteria are the option's own acceptance criteria as checkbox lines (checkbox contract, references/design-tree.md), at least one per option: choosing an option confirms the decision and its criteria in one answer, and those lines enter the 📋 Criteria checklist in that round. On the decision console the option field `criteria` (a string array of the same lines) carries them.
 - Mechanism questions (how something works, a flow between systems) get a numbered walkthrough (1. 2. 3.) inside the Explanation, carried by real rows or real data.
 
 ## Delivery gate
 
 Tick every item before an ask goes out. The items verify the sections above; they add none.
 
-- [ ] 2-3 authored options plus the write-in; disagreeing with every option is a first-class answer.
+- [ ] 2-3 authored options plus the write-in (exactly 3, visibly different, for a style decision); disagreeing with every option is a first-class answer.
 - [ ] Real business data only; a no-render round declares itself degraded.
 - [ ] Plain language a novice can decide with; one ask surface per decision.
 - [ ] Measured impact quantified; a table-shaped decision ships the generated .xlsx, never a hand-built file.
 - [ ] Capability-dependent options carry a probe: the supporting API or code path was confirmed in the real environment before the ask; unsupported options are dropped or blocked, never offered as choices.
-- [ ] Every probe result lives in a reference document the function spec cites; every confirmed answer reached the function spec and the version ladder — verified by the coverage gate, not by memory.
+- [ ] UI/UX rounds (N/A for non-UI branches): every probe result lives in a reference document the function spec cites; every confirmed answer reached the function spec and the version ladder — verified by the coverage gate, not by memory.

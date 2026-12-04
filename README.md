@@ -1,116 +1,159 @@
+<div align="center">
+
+<img src="assets/hero-banner.jpg" alt="Align With Me — Decision-Tree Alignment Before You Build" width="100%" />
+
 # Align With Me
 
-![skills.sh](https://skills.sh/b/jacksang6/align-with-me)
+**One alignment skill for AI coding agents: relentless tree-shaped grilling interviews before a single line of code is written.**
 
-One job: get **aligned** with your agent before a single line of code is written. Run `/align-with-me` and it composes two skills - `/grill-tree` interviews you relentlessly, in rounds, until every branch of your plan is settled (as a decision tree), and `/domain-modeling` turns the settled decisions into shared docs (ADR's, a glossary) as you go.
+[![License: MIT](https://img.shields.io/badge/License-MIT-1F6BFF.svg)](LICENSE)
+[![Companion: mattpocock/skills](https://img.shields.io/badge/Companion-mattpocock%2Fskills-FFC53D.svg)](https://github.com/mattpocock/skills)
+[![Works with skills.sh](https://img.shields.io/badge/Agents-skills.sh-111827.svg)](https://skills.sh)
+[![Gate Checked](https://img.shields.io/badge/Quality%20Gate-check__skill.py-10B981.svg)](skills/grill-tree/scripts/check_skill.py)
 
-Just want the interview? `/grill-tree` also works standalone.
+*Stop debugging misunderstood requirements. Run `/align-with-me` to compose `/grill-tree` (decision-tree grilling) + `/domain-modeling` (living ADRs & glossary), or invoke `/grill-tree` standalone.*
 
-## Installation (30-second setup)
+</div>
 
-### 1. Install the dependency
+## Why Align With Me?
 
-`/grill-tree` finishes by handing the confirmed plan to skills from [mattpocock/skills](https://github.com/mattpocock/skills) - install that repo first.
+AI coding agents love to jump straight into writing code on silent assumptions. **Align With Me** flips the workflow:
 
-**Claude Code**
+* **Zero silent assumptions** — Every plan is mapped as a live **decision tree** worked in rounds across the entire unsettled frontier.
+* **Four specialized trees, one router** — Design decisions, procedural logic, UI/UX interfaces, and document diffs each walk the exact process they need.
+* **Visual decision console for UI/UX** — Never approve vague UI prose. Inspect real rendered captures, numbered evidence marks, and annotate directly on the live page.
+* **Deterministic quality gates** — Every confirmed decision lands paired acceptance criteria (`- [ ] C<n>`), a generated function spec, version-ladder snapshots, and automated deployment regression checks.
 
-```
+## How It Works
+
+<div align="center">
+<img src="assets/architecture-flow.jpg" alt="SKILL.md Router to Design, Logic, UI/UX, and Doc Trees" width="100%" />
+</div>
+
+Every round routes through a single table in `skills/grill-tree/SKILL.md` into one of four branch trees:
+
+| Class | Routes to | Round Preamble | Channel |
+| ----- | ----- | ----- | ----- |
+| **Role & Trade-off** | `Design Tree` | Alignment table (`Seq`, `Question`, `Decision`) | Question tool |
+| **Logic** *(if/then, loops, SQL, state changes)* | `Logic Tree` | Monospace ASCII tree + dual-mode `.xlsx` evidence | Question tool |
+| **UI & UX** *(layout, components, flows, states)* | `UI/UX Tree` *(S0 -> S1..S5)* | Live alignment table at top of console | Local Decision Console |
+| **Doc** *(wording changes to existing docs)* | `Doc Tree` | File path + section heading + exact `diff` block | Question tool (`Apply / Adjust / Skip`) |
+
+## The Four Branches in Action
+
+### 1. Design Tree — Structured Trade-offs & Shared Decisions
+
+<div align="center">
+<img src="assets/branch-design-tree.jpg" alt="Design Tree — Alignment table and probability-sorted trade-off decision card" width="100%" />
+</div>
+
+* **Pinned Alignment Table** — Every round opens with the running `(Seq, Question, Decision)` table so settled constraints never drift out of sight.
+* **Probability-Sorted Options** — Each branch presents ranked options with `Reason`, concrete `Example`, `Pros` & `Cons`, and paired `Success Criteria` (`- [ ] C<n>`).
+* **Built-In Devil's Advocate** — A highlighted **Neutral Challenge** surfaces the strongest counter-argument before you lock in the architecture.
+
+### 2. Logic Tree — Monospace Flow & Dual-Mode Excel Evidence (`gen_xlsx.py`)
+
+<div align="center">
+<img src="assets/branch-logic-tree.jpg" alt="Logic Tree — Monospace rule tree paired with verified Excel evidence" width="100%" />
+</div>
+
+* **12-Field Monospace Icon Contract** — Procedural rules (`if/then`, loops, ordered first-hit-wins chains, SQL derivations) are never smoothed into prose; every node carries physical table/column names and traceability anchors.
+* **Dual-Mode `.xlsx` Evidence** — `gen_xlsx.py` automatically generates real-data workbooks in **Option-Choice mode** (`Candidates`, `Measured`, `Notes`) and **Before/After mode** (`Before`, `After`, `Rows this option writes`).
+* **Deterministic Verification** — Edge cases and miss paths are validated against real rows before implementation begins.
+
+### 3. UI/UX Tree — Local Decision Console (`serve_decision.py`)
+
+<div align="center">
+<img src="assets/branch-uiux-console.jpg" alt="UI/UX Tree — Local Decision Console with numbered evidence marks and live annotation" width="100%" />
+</div>
+
+* **Round 0 Resource Gate** — Confirms baseline screenshots, prototypes, design tokens, and replication mode (`1:1` vs `Adapted`) before authoring a single option.
+* **Four Visual Evidence Marks** — Overlays `box`, `move`, `icon`, and `color` annotations directly on real rendered captures, navigated with a keyboard-first (`1-9`, arrows, `Enter`) web console.
+* **Live Page Annotation & Alternatives** — Open any variant in a new tab, draw boxes or arrows with captions, hit **Save & Return** to swap the capture back, or trigger **Unsure? Give me a few ways** for 3 production-1:1 alternatives.
+
+### 4. Doc Tree — Surgical Diffs & Section-Scoped Edits
+
+<div align="center">
+<img src="assets/branch-doc-tree.jpg" alt="Doc Tree — Exact diff preview with Reason, Pros and Cons, and Apply, Adjust, or Skip actions" width="100%" />
+</div>
+
+* **Exact Diffs, Zero Hand-Waving** — Every wording or specification edit shows the target file path, section heading, and line-level red/green diff block.
+* **Explicit Trade-off Card** — Pairs each proposed diff with `Reason`, `Pros & Cons`, `Success Criteria`, and a `Neutral Challenge` so prose edits stay as rigorous as code changes.
+* **Fast Three-Way Decision** — Accept directly (`Apply`), steer a tweak (`Adjust`), or reject cleanly (`Skip`) without rewriting untouched sections.
+
+## Production-Mirror Artifact Gates (`validate_artifact.py` & `gen_verify_script.py`)
+
+* **Automated Standards Gate** — Audits icon coverage, whitespace-over-dividers, 4-tab collapsed design-time dock, Title Case copy (with version-tag & acronym support), micro-to-medium motion + `prefers-reduced-motion`, design-token consistency, HTML-token append-only baseline growth, wired behaviour, round-close coverage, and version parity.
+* **Per-Version Verify Scaffold** — Generates a committed `verify_<version>.py` regression script for every tagged prototype version.
+
+## Installation (30-Second Setup)
+
+### 1. Install the companion dependency (`mattpocock/skills`)
+
+`/grill-tree` hands the confirmed implementation plan to skills from `mattpocock/skills` — install that repo first:
+
+```bash
+# Claude Code
 claude plugin install mattpocock-skills@claude-plugins-official
-```
 
-**Codex**
-
-```
+# Codex
 codex plugin marketplace add mattpocock/skills
 codex plugin add mattpocock-skills@mattpocock
-```
 
-**GitHub Copilot** (CLI and VS Code)
-
-```
+# GitHub Copilot (CLI & VS Code)
 copilot plugin marketplace add mattpocock/skills
 copilot plugin install mattpocock-skills@mattpocock
+
+# Any other agent (Cursor, OpenCode, Devin, Windsurf, Amp, Pi)
+npx skills@latest add mattpocock/skills -a <agent>
 ```
 
-**Any other agent**
+### 2. Install `align-with-me`
 
-```
-npx skills@latest add mattpocock/skills -a <agent>  # cursor, opencode, devin, windsurf, amp, pi; omit -a to choose
-```
-
-### 2. Install this repo
-
-**Claude Code** (plugin, updates itself)
-
-```
+```bash
+# Claude Code (auto-updating plugin)
 claude plugin marketplace add jacksang6/align-with-me
 claude plugin install align-with-me@jacksang6
-```
 
-**Any other agent, or editable files** (manual updates)
-
-```
+# Any other agent, or editable local files
 npx skills@latest add jacksang6/align-with-me -a <agent>
 ```
 
-When the installer asks which skills to take, include both `align-with-me` and `grill-tree`.
+When prompted which skills to include, select both **`align-with-me`** and **`grill-tree`**.
 
 ### 3. Run `/align-with-me`
 
-Bring a plan, a design, an interface, or just an idea. Answer the rounds. Confirm the closing plan - the docs grow alongside it. (Or run `/grill-tree` for the interview alone.)
+Bring a plan, a design, a screenshot, a prototype, or a rough idea. Answer each round, confirm the closing plan, and watch your ADRs, glossary, function spec, and acceptance criteria lock in together. *(Or run `/grill-tree` for the alignment interview alone.)*
 
-## What the alignment looks like
+## Skills & Dependencies Reference
 
-`/grill-tree` works your plan as a **decision tree** in rounds. Each round asks the whole **frontier** - every decision whose prerequisites are already settled, each with a recommended answer - then waits. Every round routes through one table into one of four branch forms: design, logic, UI/UX, doc. The session closes only when the frontier is empty and nothing is left silently assumed.
+### Included Skills
 
-### The three UI/UX highlights
+* **`align-with-me`** — Orchestrator composing `/grill-tree` + `/domain-modeling` into one alignment session with crisp, plain-language answers.
+* **`grill-tree`** — Decision-tree interviewer covering Design, Logic, UI/UX (with local Decision Console), and Doc branches.
 
-UI/UX rounds run through a **local decision console** (`serve_decision.py`). Three things make it stand out:
+### Companion Skills (`mattpocock/skills`)
 
-**1. A console that showcases every decision** - one card per decision, options sorted by probability with a recommendation, keyboard-first (1-9 / arrows / Enter), and a live alignment table on top:
+| Skill | Role in Workflow |
+| ----- | ----- |
+| `/domain-modeling` | Runs alongside the interview to build the shared glossary and ADRs |
+| `/ask-matt` | Invoked at closing (after plan confirmation) to recommend the execution path |
+| `/to-spec` | Turns the confirmed plan into an engineering specification |
+| `/to-tickets` | Breaks the spec into tracer-bullet implementation tickets |
+| `/implement-spec` | Implements the confirmed spec on one integration branch |
 
-![Decision console](assets/console-en.png)
+## Hacking & Maintainer Checks
 
-**2. Wireframe evidence, drawn for you** - every option carries its own wireframe, and the console draws numbered red evidence boxes that show exactly where the decision lands. You decide on the region, never on a vague text description:
+Small, composable, and built to be verified mechanically:
 
-![Wireframe evidence](assets/console-wireframe-en.png)
+* Maintainer rules live in [skills/grill-tree/AGENTS.md](skills/grill-tree/AGENTS.md).
+* Run the full regression suite after every change:
 
-**3. Annotate and caption, then send it back** - you can edit the real page directly: draw boxes, write captions, hit **Save and replace** - your annotation replaces that option's evidence and rides back with the answer:
-
-![Annotate and caption](assets/console-annotate-en.png)
-
-### The logic tree and the decision tree
-
-Logic questions (if/then, state changes, conditions) render as an ASCII tree with evidence anchors - every node traces to where it lands in code:
-
-![Logic tree](assets/logic-tree-en.png)
-
-Design decisions land as decision nodes with the chosen option, what it settles, and a paired acceptance criterion:
-
-![Decision tree](assets/decision-tree-en.png)
-
-## Reference
-
-### Skills in this repo
-
-**User-invoked**
-
-- **align-with-me**: The orchestrator. Composes `/grill-tree` + `/domain-modeling` into one alignment session: interview first, docs (ADR's, glossary) as you go. Answering style: short sentences, simple words, consistent terms - ASD-STE100-inspired.
-- **grill-tree**: Grill the user relentlessly about a plan, decision, or idea until a shared understanding is reached - mapped as a decision tree with design, logic, UI/UX and doc branches. UI rounds run a local decision console with rendered evidence and annotations.
-
-### Dependencies (provided by mattpocock/skills)
-
-| Skill | Used for |
-|---|---|
-| `/domain-modeling` | `align-with-me` runs it alongside the interview to build the glossary and ADR's |
-| `/ask-matt` | `grill-tree` invokes it at closing time, after you confirm the plan, to recommend the execution path |
-| `/to-spec` | Turn the confirmed plan into a spec |
-| `/to-tickets` | Break the spec into tracer-bullet tickets |
-| `/implement-spec` | Implement the whole spec on one integration branch |
-
-## Hacking on it
-
-Small, composable, and meant to be adapted. The maintainer rules live in `skills/grill-tree/AGENTS.md`; `skills/grill-tree/scripts/check_skill.py` is the maintainer check - run it after every change.
+```bash
+python -B skills/grill-tree/scripts/check_skill.py
+# Add --live when Playwright + Chromium are installed for real browser console sweeps
+python -B skills/grill-tree/scripts/check_skill.py --live
+```
 
 ## License
 
