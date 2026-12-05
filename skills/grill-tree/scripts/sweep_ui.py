@@ -404,8 +404,10 @@ def _parse_args(argv):
         return None, 'unknown argument: %s' % arg
     if not opts['url']:
         return None, 'missing required argument --url <http://host:port/path>'
-    if not opts['url'].startswith(('http://', 'https://')):
-        return None, '--url must be an http(s) address'
+    from urllib.parse import urlparse
+    parsed_url = urlparse(opts['url'])
+    if parsed_url.scheme not in ('http', 'https') or not parsed_url.netloc:
+        return None, '--url must be a valid http(s) address with a host'
     return opts, None
 
 

@@ -64,7 +64,7 @@ def main():
                       'msg': 'deployed url must be http(s): %s' % args.url,
                       'fix': 'pass an http:// or https:// deployed page url'}])
     try:
-        page = urlopen(args.url, timeout=15).read().decode('utf-8', 'replace')
+        page = urlopen(args.url, timeout=15).read().decode('utf-8-sig', 'replace')
     except OSError as exc:
         return fail([{'loc': '--url', 'type': 'url', 'msg': str(exc),
                       'fix': 'check the deployed page is reachable'}])
@@ -176,7 +176,7 @@ def main(argv=None):
     parser.add_argument('--out', default='')
     args = parser.parse_args(argv)
     errors = []
-    if not re.fullmatch(r'v[0-9][\w.]*', args.version):
+    if not re.fullmatch(r'v\d+(?:\.\d+)*(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?', args.version):
         errors.append({'loc': '--version', 'type': 'version',
                        'msg': 'version must look like v0.80 (got %r)'
                               % args.version,
@@ -196,8 +196,9 @@ def main(argv=None):
                            'fix': "pass the previous round's snapshot file"})
         else:
             prev = str(prev_path)
+    safe_ver = re.sub(r'[^0-9A-Za-z._-]', '_', args.version)
     out = (Path(args.out) if args.out
-           else Path('verify_%s.py' % args.version))
+           else Path('verify_%s.py' % safe_ver))
     if not errors:
         try:
             out.write_text(TEMPLATE.substitute(

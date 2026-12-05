@@ -192,7 +192,7 @@ def _collect_spec_issues(spec):
 def _emit_issues(issues):
     """Write the [ERR] marker plus one all-at-once errors[] payload; exit 2."""
     sys.stderr.write('[ERR] spec violates contract\n')
-    sys.stderr.write(json.dumps({'error': {'errors': issues}},
+    sys.stderr.write(json.dumps({'ok': False, 'error': {'errors': issues}},
                                 ensure_ascii=False) + '\n')
     return 2
 
@@ -205,15 +205,28 @@ def _cleanup_tmp(path):
 
 
 def _write_table(ws, table):
-    """Write rows; row 1 gets header styling, the rest get wrap_text."""
+    """Write rows; row 1 gets header styling, the rest get wrap_text, and auto-fit column widths."""
+    from openpyxl.utils import get_column_letter
+    col_widths = {}
     for r, row in enumerate(table, start=1):
         for c, value in enumerate(row, start=1):
-            cell = ws.cell(row=r, column=c, value=value)
+            cell = ws.cell(row=r, column=c)
+            if isinstance(value, str) and value.startswith(('=', '+', '-', '@', '\t=', '\r=')):
+                cell.value = value
+                cell.data_type = 's'
+            else:
+                cell.value = value
             if r == 1:
                 cell.fill = HEADER_FILL
                 cell.font = HEADER_FONT
             else:
                 cell.alignment = BODY_ALIGN
+            text = '' if value is None else str(value)
+            longest = max((len(line) for line in text.splitlines()), default=0)
+            if longest > col_widths.get(c, 0):
+                col_widths[c] = longest
+    for c, max_len in col_widths.items():
+        ws.column_dimensions[get_column_letter(c)].width = min(max(max_len + 4, 12), 45)
 
 
 def build_workbook(spec, notes):
@@ -230,20 +243,14 @@ def build_workbook(spec, notes):
         _write_table(wb.create_sheet('Rows this option writes'), spec['rows_written'])
         if notes:
             ws_notes = wb.create_sheet(SHEET_NOTES)
-            _write_table(ws_notes, [['No.', 'Content']])
-            for i, note in enumerate(notes, start=1):
-                ws_notes.cell(row=i + 1, column=1, value=i).alignment = BODY_ALIGN
-                ws_notes.cell(row=i + 1, column=2, value=note).alignment = BODY_ALIGN
+            _write_table(ws_notes, [['No.', 'Content']] + [[i, note] for i, note in enumerate(notes, start=1)])
         return wb
     ws_candidates = wb.active
     ws_candidates.title = SHEET_CANDIDATES
     _write_table(ws_candidates, spec['candidates'])
     _write_table(wb.create_sheet(SHEET_MEASURED), spec['measured'])
     ws_notes = wb.create_sheet(SHEET_NOTES)
-    _write_table(ws_notes, [['No.', 'Content']])
-    for i, note in enumerate(notes, start=1):
-        ws_notes.cell(row=i + 1, column=1, value=i).alignment = BODY_ALIGN
-        ws_notes.cell(row=i + 1, column=2, value=note).alignment = BODY_ALIGN
+    _write_table(ws_notes, [['No.', 'Content']] + [[i, note] for i, note in enumerate(notes, start=1)])
     return wb
 
 

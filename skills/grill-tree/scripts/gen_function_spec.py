@@ -69,9 +69,9 @@ def _lands_html(lands):
 def _check_fields(data, errors):
     """Field-level checks on a dict spec root; collect, never raise.
     Returns the normalized (decisions, criteria) lists for rendering."""
-    if not data.get('topic'):
+    if not isinstance(data.get('topic'), str) or not data['topic'].strip():
         _bad(errors, ['topic'], 'missing',
-             'topic is required', 'set "topic" to the surface name')
+             'topic must be a non-empty string', 'set "topic" to the surface name')
     decisions = data.get('decisions')
     if not isinstance(decisions, list) or not decisions:
         _bad(errors, ['decisions'], 'missing',

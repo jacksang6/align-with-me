@@ -72,7 +72,7 @@
     {
       "name": "annotate_image.py",
       "purpose": "screenshot evidence annotation",
-      "args": "--img <png> --out <svg> --box x,y,w,h --note <text> (box and note repeatable and pair by order; at least one box, and every box needs its note; --out must end in .svg - the console serves captures by extension)",
+      "args": "--img <png> [--out <svg>] --box x,y,w,h --note <text> (box and note repeatable and pair by order; at least one box, and every box needs its note; --out must end in .svg - the console serves captures by extension)",
       "output_contract": "writes an SVG embedding the source PNG at natural size with one red box per --box, each carrying a numbered label badge; numbers pair with the --note order and the note text goes to stdout logs only (markers on the artifact, words in the card delta note); boxes are clamped to the image bounds with a [WARN]; extra --note values beyond the box count are dropped with a [WARN] on stdout, never silently; a box without a --note is refused ([ERR] + JSON, exit 2: a red box without a remark does not tell the user which part to decide); a non-svg --out is refused ([ERR] + JSON, exit 2); the output serves through the console /img endpoint like any png",
       "exit_codes": {
         "0": "success",

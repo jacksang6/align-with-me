@@ -111,24 +111,43 @@ def _json_for_script(obj, **kwargs):
             .replace('\u2029', '\\u2029'))
 
 
-def _allowed_images(spec_data):
+def _resolve_spec_image(raw_path, static_root=None):
+    """Resolve an image path from spec or query against static_root or cwd."""
+    if not raw_path or '\x00' in str(raw_path):
+        return None
+    cleaned = str(raw_path)
+    if cleaned.startswith('/static/'):
+        cleaned = cleaned[len('/static/'):]
+    p = Path(cleaned)
+    try:
+        if p.is_absolute():
+            return p.resolve()
+        if static_root:
+            root_res = Path(static_root).resolve()
+            cand = (root_res / p).resolve()
+            if root_res in cand.parents and cand.is_file():
+                return cand
+        return p.resolve()
+    except OSError:
+        return None
+
+
+def _allowed_images(spec_data, static_root=None):
     """Return the set of resolved image paths declared in spec_data."""
     allowed = set()
     for q in (spec_data or {}).get('questions') or []:
         for opt in q.get('options') or []:
             img = opt.get('image')
             if img:
-                try:
-                    allowed.add(Path(img).resolve())
-                except OSError:
-                    pass
-        for res in q.get('resources') or []:
-            img = res.get('image')
+                res = _resolve_spec_image(img, static_root)
+                if res is not None:
+                    allowed.add(res)
+        for res_item in q.get('resources') or []:
+            img = res_item.get('image')
             if img:
-                try:
-                    allowed.add(Path(img).resolve())
-                except OSError:
-                    pass
+                res = _resolve_spec_image(img, static_root)
+                if res is not None:
+                    allowed.add(res)
     return allowed
 
 
@@ -3935,7 +3954,14 @@ def _render_cards(questions, lang='en', annotate=True):
                         extra = '<span class="shotlabel">%s (%d,%d -&gt; %d,%d)</span>' % (lbl, fx, fy, tx, ty)
                     elif bkind == 'icon':
                         bx, by, bw, bh = b['x'], b['y'], b['w'], b['h']
-                        extra = ('<span class="shotlabel">%s</span>' % lbl if lbl else '')
+                        icon_svg = str(b.get('icon') or '').strip()
+                        icon_html = (
+                            '<svg class="shoticon" viewBox="0 0 24 24" width="16" height="16" '
+                            'fill="none" stroke="currentColor" stroke-width="2" '
+                            'aria-hidden="true">%s</svg>' % icon_svg
+                            if icon_svg else ''
+                        )
+                        extra = icon_html + ('<span class="shotlabel">%s</span>' % lbl if lbl else '')
                     else:  # color
                         bx, by, bw, bh = b['x'], b['y'], 28, 28
                         c_cur, c_sug = _esc(b['current']), _esc(b['suggested'])
@@ -4487,7 +4513,7 @@ class _DecisionHandler(BaseHTTPRequestHandler):
                 self._send(404, 'text/plain; charset=utf-8',
                            'annotate disabled for this spec')
                 return
-            text = data.decode('utf-8', errors='replace')
+            text = data.decode('utf-8-sig', errors='replace')
             marker = '</body>'
             chrome = _CHROME[getattr(self, 'page_lang', 'en')]
             # The overlay carries no AI marks: the annotate tab renders the
@@ -4532,11 +4558,13 @@ class _DecisionHandler(BaseHTTPRequestHandler):
         if raw_path and '\x00' in raw_path:
             self._send(400, 'text/plain; charset=utf-8', 'invalid path parameter')
             return
-        if (not raw_path or IMAGE_TYPES.get(Path(raw_path).suffix.lower())
-                is None or not Path(raw_path).is_file()):
+        static_root = getattr(self, 'static_root', None)
+        resolved = _resolve_spec_image(raw_path, static_root)
+        if (resolved is None or IMAGE_TYPES.get(resolved.suffix.lower())
+                is None or not resolved.is_file()):
             self._send(404, 'text/plain; charset=utf-8', 'image not found')
             return
-        if Path(raw_path).resolve() not in _allowed_images(getattr(self, 'spec_data', None)):
+        if resolved not in _allowed_images(getattr(self, 'spec_data', None), static_root):
             self._send(403, 'text/plain; charset=utf-8', 'image outside spec allowlist')
             return
         lang = getattr(self, 'page_lang', 'en')
@@ -4594,10 +4622,10 @@ class _DecisionHandler(BaseHTTPRequestHandler):
                        'unsupported image type: %s (png/jpg/jpeg/gif only)'
                        % Path(raw_path).suffix.lower())
             return
-        allowed = _allowed_images(getattr(self, 'spec_data', None))
-        try:
-            resolved = Path(raw_path).resolve()
-        except OSError:
+        static_root = getattr(self, 'static_root', None)
+        allowed = _allowed_images(getattr(self, 'spec_data', None), static_root)
+        resolved = _resolve_spec_image(raw_path, static_root)
+        if resolved is None:
             self._send(404, 'text/plain; charset=utf-8', 'image not found')
             return
         if resolved not in allowed:
@@ -4953,7 +4981,7 @@ def _run_server(args, spec):
         # reports the answers, so one background task covers the whole round
         # and no second watcher process is needed.
         try:
-            content = _DecisionHandler.answers_path.read_text(encoding='utf-8')
+            content = _DecisionHandler.answers_path.read_text(encoding='utf-8-sig')
         except (OSError, UnicodeDecodeError):
             content = ''
         sys.stdout.write('[OK] answers ready: %s\n'
@@ -4989,7 +5017,7 @@ def _run_watcher(path_str, timeout, session):
         if ready:
             content = None
             try:
-                content = target.read_text(encoding='utf-8')
+                content = target.read_text(encoding='utf-8-sig')
             except (OSError, UnicodeDecodeError, ValueError):
                 content = None  # mid-write or unreadable: keep polling
             if content is not None and _is_session_answers(content, session):

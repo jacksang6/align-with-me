@@ -85,9 +85,13 @@ def _clamp_box(index, box, width, height, warns):
     return nx, ny, nw, nh
 
 
-def _box_svg(number, x, y, w, h):
-    """One red box with a numbered label badge at its top-left corner."""
+def _box_svg(number, x, y, w, h, width=None, height=None):
+    """One red box with a numbered label badge clamped inside image bounds."""
     cx, cy = x + _LABEL_R + 2, y + _LABEL_R + 2
+    if width is not None and width >= _LABEL_R * 2:
+        cx = max(_LABEL_R, min(width - _LABEL_R, cx))
+    if height is not None and height >= _LABEL_R * 2:
+        cy = max(_LABEL_R, min(height - _LABEL_R, cy))
     return (
         '<rect x="%d" y="%d" width="%d" height="%d" rx="4" fill="none" '
         'stroke="%s" stroke-width="4"/>'
@@ -169,7 +173,7 @@ def main(argv):
              % (width, height, width, height),
              '<image xlink:href="%s" href="%s" x="0" y="0" width="%d" '
              'height="%d"/>' % (uri, uri, width, height)]
-    parts += [_box_svg(i + 1, *b) for i, b in enumerate(boxes)]
+    parts += [_box_svg(i + 1, *b, width, height) for i, b in enumerate(boxes)]
     parts.append('</svg>')
     try:
         with open(out, 'w', encoding='utf-8', newline='\n') as handle:

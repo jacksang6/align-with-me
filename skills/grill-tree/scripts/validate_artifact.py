@@ -656,6 +656,13 @@ def main(argv=None):
                              '(build version == prototype version)')
     args = parser.parse_args(argv)
     skip = {s.strip() for s in args.skip.split(',') if s.strip()}
+    known_gates = {'icons', 'dividers', 'dock', 'titles', 'motion', 'tokens', 'behaviour'}
+    unknown_gates = sorted(skip - known_gates)
+    if unknown_gates:
+        return _arg_error(
+            'unknown gate name(s) in --skip: %s' % ', '.join(unknown_gates),
+            'use comma-separated names from: %s' % ', '.join(sorted(known_gates)),
+        )
     if bool(args.html) == bool(args.url):
         return _arg_error('pass exactly one of --html or --url',
                           'audit a file with --html <file>, or a deployed '
